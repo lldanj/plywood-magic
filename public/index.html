@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plywood Cut Planner</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <h1>Plywood Cut Planner</h1>
+  <div class="top-actions">
+    <button id="printBtn" class="ghost">Print</button>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="panel inputs">
+    <h2>Sheet</h2>
+    <div class="grid2">
+      <label>Length (along grain)<input id="sheetLength" class="len" value="96"></label>
+      <label>Width<input id="sheetWidth" class="len" value="48"></label>
+      <label>Blade kerf<input id="kerf" class="len" value="1/8"></label>
+      <label>Edge trim (each side)<input id="trim" class="len" value="0"></label>
+    </div>
+    <label class="check"><input type="checkbox" id="sheetGrain" checked> Sheet has grain (runs along length)</label>
+
+    <div class="sheet-mode">
+      <span class="lbl">Sheets for this job</span>
+      <label class="radio"><input type="radio" name="mode" value="unlimited" checked> As many as needed</label>
+      <label class="radio"><input type="radio" name="mode" value="limited"> Only <input id="sheetCount" type="number" min="1" value="1" class="num"> sheet(s)</label>
+    </div>
+
+    <h2>Parts</h2>
+    <p class="hint">Enter <b>length along the grain</b> first. Fractions OK: <code>23 1/2</code>, <code>23-1/2</code>, <code>23.5</code>, <code>2' 3"</code>.</p>
+    <table class="parts">
+      <thead><tr><th>Name</th><th>Length</th><th>Width</th><th>Qty</th><th title="Allow the part to be turned 90° (ignores grain)">Rotate</th><th></th></tr></thead>
+      <tbody id="partsBody"></tbody>
+    </table>
+    <div class="row-actions">
+      <button id="addPart">+ Add part</button>
+      <button id="bulkToggle" class="ghost">Paste a list…</button>
+      <button id="clearParts" class="ghost danger">Clear</button>
+    </div>
+    <div id="bulkBox" class="bulk" hidden>
+      <p class="hint">One part per line: <code>name, length, width, qty</code> (qty optional). Add <code>, r</code> to allow rotation.</p>
+      <textarea id="bulkText" rows="6" placeholder="Side, 30, 15 1/2, 2&#10;Shelf, 28 1/2, 15, 3, r"></textarea>
+      <button id="bulkAdd">Add these</button>
+    </div>
+    <div id="inputErrors" class="errors"></div>
+  </section>
+
+  <section class="panel results">
+    <div id="summary" class="summary"></div>
+    <div class="view-opts">
+      <label class="check"><input type="checkbox" id="showCuts" checked> Show cut numbers</label>
+      <label class="check"><input type="checkbox" id="showCutList" checked> Show step-by-step cuts</label>
+    </div>
+    <div id="sheets"></div>
+  </section>
+</main>
+
+<button id="helpBtn" class="help-btn" title="Comments, ideas, bug reports">?</button>
+<div id="modal" class="modal" hidden>
+  <div class="modal-card">
+    <h2>Send a note</h2>
+    <p class="hint">Ideas, bugs, anything. Saved to <code>logs/feedback.jsonl</code> for Claude to read next time.</p>
+    <div class="fb-types">
+      <label class="radio"><input type="radio" name="fbType" value="idea" checked> Idea</label>
+      <label class="radio"><input type="radio" name="fbType" value="bug"> Bug</label>
+      <label class="radio"><input type="radio" name="fbType" value="question"> Question</label>
+      <label class="radio"><input type="radio" name="fbType" value="other"> Other</label>
+    </div>
+    <textarea id="fbText" rows="6" placeholder="What's on your mind?"></textarea>
+    <label class="check"><input type="checkbox" id="fbAttach" checked> Attach my current parts &amp; settings</label>
+    <div class="modal-actions">
+      <span id="fbStatus" class="hint"></span>
+      <button id="fbCancel" class="ghost">Close</button>
+      <button id="fbSend">Save note</button>
+    </div>
+    <details id="fbHistory"><summary>Previous notes</summary><ul id="fbList"></ul></details>
+  </div>
+</div>
+
+<script src="optimizer.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

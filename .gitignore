@@ -1,0 +1,5 @@
+# Personal usage logs and feedback notes — never commit
+logs/
+!logs/.keep
+.DS_Store
+.claude/
