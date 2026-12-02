@@ -65,79 +65,152 @@
   const fmtDim = (a, b) => `${fmt(a).slice(0, -1)} × ${fmt(b)}`;
 
   /* ---------- state ---------- */
+  const uid = () => 's' + Math.random().toString(36).slice(2, 8);
+  const newStock = () => ({ id: uid(), name: '', length: '96', width: '48', grain: true, mode: 'unlimited', count: 1 });
   const defaults = {
-    sheet: { length: '96', width: '48', grain: true, mode: 'unlimited', count: 1 },
+    stocks: [{ id: 's1', name: '3/4" plywood', length: '96', width: '48', grain: true, mode: 'unlimited', count: 1 }],
     kerf: '1/8', trim: '0',
     parts: [
-      { name: 'Side', length: '30', width: '15 1/2', qty: 2, rot: false },
-      { name: 'Shelf', length: '28 1/2', width: '15', qty: 3, rot: false },
+      { name: 'Side', length: '30', width: '15 1/2', qty: 2, rot: false, stock: 's1' },
+      { name: 'Shelf', length: '28 1/2', width: '15', qty: 3, rot: false, stock: 's1' },
     ],
     view: { showCuts: true, showCutList: true },
   };
   let state;
   try { state = JSON.parse(localStorage.getItem(STORE_KEY)) || defaults; } catch (e) { state = defaults; }
   state = Object.assign({}, defaults, state);
+  if (state.sheet && !(state.stocks && state.stocks.length && state.stocks !== defaults.stocks)) {
+    // migrate v1 single-sheet state
+    const s = state.sheet;
+    state.stocks = [{ id: 's1', name: '', length: s.length, width: s.width, grain: s.grain, mode: s.mode, count: s.count }];
+  }
+  delete state.sheet;
+  const stockById = (id) => state.stocks.find((s) => s.id === id) || state.stocks[0];
+  const stockLabel = (s) => s.name.trim() || `Sheet type ${state.stocks.indexOf(s) + 1}`;
+  state.parts.forEach((p) => { if (!state.stocks.some((s) => s.id === p.stock)) p.stock = state.stocks[0].id; });
   const save = () => localStorage.setItem(STORE_KEY, JSON.stringify(state));
+  const multi = () => state.stocks.length > 1;
+
+  /* ---------- sheet types ---------- */
+  function renderStocks() {
+    const box = $('stocks');
+    box.innerHTML = '';
+    state.stocks.forEach((s, i) => {
+      const d = document.createElement('div');
+      d.className = 'stock-card';
+      d.innerHTML = `
+        <div class="stock-head">
+          <input data-k="name" class="stock-name" placeholder="Sheet type ${i + 1} — e.g. 3/4 birch" value="${esc(s.name)}">
+          ${multi() ? '<button class="icon" data-del title="Remove this sheet type">×</button>' : ''}
+        </div>
+        <div class="grid2">
+          <label>Length (along grain)<input data-k="length" class="len" value="${esc(s.length)}"></label>
+          <label>Width<input data-k="width" class="len" value="${esc(s.width)}"></label>
+        </div>
+        <label class="check"><input type="checkbox" data-k="grain" ${s.grain ? 'checked' : ''}> Has grain (runs along length)</label>
+        <div class="sheet-mode">
+          <span class="lbl">Sheets for this job</span>
+          <label class="radio"><input type="radio" name="mode-${s.id}" value="unlimited" ${s.mode !== 'limited' ? 'checked' : ''}> As many as needed</label>
+          <label class="radio"><input type="radio" name="mode-${s.id}" value="limited" ${s.mode === 'limited' ? 'checked' : ''}> Only <input data-k="count" type="number" min="1" class="num" value="${s.count}"> sheet(s)</label>
+        </div>`;
+      d.querySelectorAll('[data-k]').forEach((inp) => {
+        const k = inp.dataset.k;
+        inp.addEventListener(inp.type === 'checkbox' ? 'change' : 'input', () => {
+          if (k === 'grain') { s.grain = inp.checked; renderParts(); }
+          else if (k === 'count') {
+            s.count = Math.max(1, parseInt(inp.value, 10) || 1);
+            s.mode = 'limited';
+            d.querySelector('input[value=limited]').checked = true;
+          } else { s[k] = inp.value; if (k === 'name') refreshStockSelects(); }
+          changed();
+        });
+      });
+      d.querySelectorAll('input[type=radio]').forEach((r) => r.addEventListener('change', () => { s.mode = r.value; changed(); }));
+      const del = d.querySelector('[data-del]');
+      if (del) del.onclick = () => removeStock(s);
+      box.appendChild(d);
+    });
+    refreshStockSelects();
+  }
+  function stockOptions(sel) {
+    return state.stocks.map((s) => `<option value="${s.id}" ${s.id === sel ? 'selected' : ''}>${esc(stockLabel(s))}</option>`).join('');
+  }
+  function refreshStockSelects() {
+    document.querySelectorAll('select.stock-sel').forEach((sel) => {
+      const v = sel.value;
+      sel.innerHTML = stockOptions(v);
+    });
+    const b = $('bulkStock');
+    const v = b.value || state.stocks[0].id;
+    b.innerHTML = stockOptions(v);
+    $('bulkStockWrap').hidden = !multi();
+  }
+  function addStock() {
+    const s = newStock();
+    state.stocks.push(s);
+    renderStocks(); renderParts(); changed();
+    document.querySelector('#stocks .stock-card:last-child .stock-name').focus();
+    logEvent('add_stock', { count: state.stocks.length });
+  }
+  function removeStock(s) {
+    state.stocks = state.stocks.filter((x) => x !== s);
+    const moved = state.parts.filter((p) => p.stock === s.id);
+    moved.forEach((p) => (p.stock = state.stocks[0].id));
+    renderStocks(); renderParts(); changed();
+    if (moved.length) $('inputErrors').innerHTML = `<div class="note">${moved.length} part(s) moved to “${esc(stockLabel(state.stocks[0]))}”.</div>`;
+  }
 
   /* ---------- parts table ---------- */
   function renderParts() {
+    $('partsHead').innerHTML = `<tr><th>Name</th><th>Length</th><th>Width</th><th>Qty</th>${multi() ? '<th>Sheet</th>' : ''}<th title="Allow the part to be turned 90° (ignores grain)">Rotate</th><th></th></tr>`;
+    $('partsTable').classList.toggle('multi', multi());
     const tb = $('partsBody');
     tb.innerHTML = '';
     state.parts.forEach((p, i) => {
+      const st = stockById(p.stock);
       const tr = document.createElement('tr');
       tr.innerHTML = `
         <td><input data-k="name" value="${esc(p.name)}" placeholder="Part ${i + 1}"></td>
         <td><input data-k="length" class="len" value="${esc(p.length)}"></td>
         <td><input data-k="width" class="len" value="${esc(p.width)}"></td>
         <td><input data-k="qty" type="number" min="1" class="num" value="${p.qty}"></td>
-        <td class="c"><input data-k="rot" type="checkbox" ${p.rot || !state.sheet.grain ? 'checked' : ''} ${state.sheet.grain ? '' : 'disabled'}></td>
+        ${multi() ? `<td><select data-k="stock" class="stock-sel">${stockOptions(st.id)}</select></td>` : ''}
+        <td class="c"><input data-k="rot" type="checkbox" ${p.rot || !st.grain ? 'checked' : ''} ${st.grain ? '' : 'disabled title="This sheet type has no grain"'}></td>
         <td><button class="icon" data-del="${i}" title="Remove">×</button></td>`;
-      tr.querySelectorAll('input').forEach((inp) => {
+      tr.querySelectorAll('[data-k]').forEach((inp) => {
         const k = inp.dataset.k;
-        inp.addEventListener('input', () => {
-          p[k] = k === 'rot' ? inp.checked : k === 'qty' ? Math.max(1, parseInt(inp.value, 10) || 1) : inp.value;
+        inp.addEventListener(k === 'rot' || k === 'stock' ? 'change' : 'input', () => {
+          if (k === 'rot') p.rot = inp.checked;
+          else if (k === 'qty') p.qty = Math.max(1, parseInt(inp.value, 10) || 1);
+          else if (k === 'stock') { p.stock = inp.value; renderParts(); }
+          else p[k] = inp.value;
           changed();
         });
         inp.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter' && i === state.parts.length - 1) { addPart(); }
+          if (e.key === 'Enter' && i === state.parts.length - 1) addPart();
         });
       });
       tr.querySelector('[data-del]').addEventListener('click', () => { state.parts.splice(i, 1); renderParts(); changed(); });
       tb.appendChild(tr);
     });
   }
-  function addPart(p) {
-    state.parts.push(p || { name: '', length: '', width: '', qty: 1, rot: false });
+  function addPart() {
+    const last = state.parts[state.parts.length - 1];
+    state.parts.push({ name: '', length: '', width: '', qty: 1, rot: false, stock: last ? last.stock : state.stocks[0].id });
     renderParts(); changed();
     const rows = $('partsBody').rows;
-    if (!p) rows[rows.length - 1].querySelector('input').focus();
+    rows[rows.length - 1].querySelector('input').focus();
   }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 
   /* ---------- settings bindings ---------- */
   function bindSettings() {
-    $('sheetLength').value = state.sheet.length;
-    $('sheetWidth').value = state.sheet.width;
     $('kerf').value = state.kerf;
     $('trim').value = state.trim;
-    $('sheetGrain').checked = state.sheet.grain;
-    $('sheetCount').value = state.sheet.count;
-    document.querySelector(`input[name=mode][value=${state.sheet.mode}]`).checked = true;
     $('showCuts').checked = state.view.showCuts;
     $('showCutList').checked = state.view.showCutList;
-
-    $('sheetLength').oninput = (e) => { state.sheet.length = e.target.value; changed(); };
-    $('sheetWidth').oninput = (e) => { state.sheet.width = e.target.value; changed(); };
     $('kerf').oninput = (e) => { state.kerf = e.target.value; changed(); };
     $('trim').oninput = (e) => { state.trim = e.target.value; changed(); };
-    $('sheetGrain').onchange = (e) => { state.sheet.grain = e.target.checked; renderParts(); changed(); };
-    $('sheetCount').oninput = (e) => {
-      state.sheet.count = Math.max(1, parseInt(e.target.value, 10) || 1);
-      state.sheet.mode = 'limited';
-      document.querySelector('input[name=mode][value=limited]').checked = true;
-      changed();
-    };
-    document.querySelectorAll('input[name=mode]').forEach((r) => (r.onchange = () => { state.sheet.mode = r.value; changed(); }));
     $('showCuts').onchange = (e) => { state.view.showCuts = e.target.checked; save(); renderResult(); };
     $('showCutList').onchange = (e) => { state.view.showCutList = e.target.checked; save(); renderResult(); };
   }
@@ -145,47 +218,56 @@
   /* ---------- validation + run ---------- */
   function readInput() {
     const errs = [];
-    const L = parseLen(state.sheet.length), W = parseLen(state.sheet.width);
     const kerf = parseLen(state.kerf), trim = parseLen(state.trim);
-    if (!(L > 0)) errs.push('Sheet length isn\'t a valid measurement.');
-    if (!(W > 0)) errs.push('Sheet width isn\'t a valid measurement.');
     if (!(kerf >= 0)) errs.push('Kerf isn\'t a valid measurement.');
     if (!(trim >= 0)) errs.push('Edge trim isn\'t a valid measurement.');
-    if (L > 0 && W > 0 && trim >= 0 && (L - 2 * trim <= 0 || W - 2 * trim <= 0)) errs.push('Edge trim is larger than the sheet.');
-    const parts = [];
+    const groups = state.stocks.map((s) => ({
+      stock: s, label: stockLabel(s),
+      input: { L: parseLen(s.length), W: parseLen(s.width), kerf, trim, maxSheets: s.mode === 'limited' ? s.count : Infinity, parts: [] },
+    }));
     state.parts.forEach((p, i) => {
       const blank = !p.name && !String(p.length).trim() && !String(p.width).trim();
       if (blank) return;
       const l = parseLen(p.length), w = parseLen(p.width);
       const label = p.name || `Part ${i + 1}`;
       if (!(l > 0) || !(w > 0)) { errs.push(`${label}: length and width need valid measurements.`); return; }
-      parts.push({ name: label, l, w, qty: p.qty || 1, rot: !state.sheet.grain || !!p.rot });
+      const g = groups.find((x) => x.stock.id === p.stock) || groups[0];
+      g.input.parts.push({ name: label, l, w, qty: p.qty || 1, rot: !g.stock.grain || !!p.rot });
     });
-    return { errs, input: { L, W, kerf, trim, maxSheets: state.sheet.mode === 'limited' ? state.sheet.count : Infinity, parts } };
+    const used = groups.filter((g) => g.input.parts.length);
+    used.forEach((g) => {
+      const { L, W } = g.input;
+      if (!(L > 0) || !(W > 0)) errs.push(`${g.label}: sheet length and width need valid measurements.`);
+      else if (trim >= 0 && (L - 2 * trim <= 0 || W - 2 * trim <= 0)) errs.push(`${g.label}: edge trim is larger than the sheet.`);
+    });
+    return { errs, groups: used };
   }
 
-  let result = null, runTimer = null, logTimer = null;
+  let results = null, runTimer = null, logTimer = null;
   function changed() {
     save();
     clearTimeout(runTimer);
     runTimer = setTimeout(run, 300);
   }
   function run() {
-    const { errs, input } = readInput();
+    const { errs, groups } = readInput();
     $('inputErrors').innerHTML = errs.map((e) => `<div>${esc(e)}</div>`).join('');
-    if (errs.length || !input.parts.length) {
-      result = null;
+    if (errs.length || !groups.length) {
+      results = null;
       renderResult(errs.length ? null : 'Add some parts to see a cutting plan.');
       return;
     }
-    result = PlyOpt.optimize(input);
+    const budget = Math.max(150, Math.round(400 / groups.length));
+    results = groups.map((g) => ({ label: g.label, stock: g.stock, res: PlyOpt.optimize(Object.assign({ budgetMs: budget }, g.input)) }));
     renderResult();
     clearTimeout(logTimer);
     logTimer = setTimeout(() => logEvent('optimize', {
-      sheet: { L: input.L, W: input.W, grain: state.sheet.grain, mode: state.sheet.mode, count: state.sheet.count },
-      kerf: input.kerf, trim: input.trim,
-      parts: input.parts.map((p) => ({ n: p.name, l: p.l, w: p.w, q: p.qty, r: p.rot })),
-      result: Object.assign({}, result.stats, { unplaced: result.unplaced.length }),
+      kerf: groups[0].input.kerf, trim: groups[0].input.trim,
+      stocks: groups.map((g, gi) => ({
+        label: g.label, L: g.input.L, W: g.input.W, grain: g.stock.grain, mode: g.stock.mode, count: g.stock.count,
+        parts: g.input.parts.map((p) => ({ n: p.name, l: p.l, w: p.w, q: p.qty, r: p.rot })),
+        result: Object.assign({}, results[gi].res.stats, { unplaced: results[gi].res.unplaced.length }),
+      })),
     }), 4000);
   }
 
@@ -194,35 +276,51 @@
 
   function renderResult(msg) {
     const sum = $('summary'), out = $('sheets');
-    if (!result) { sum.innerHTML = msg ? `<p class="hint">${esc(msg)}</p>` : ''; out.innerHTML = ''; return; }
-    const st = result.stats;
-    const totalQty = result.sheets.reduce((a, s) => a + s.parts.length, 0);
+    if (!results) { sum.innerHTML = msg ? `<p class="hint">${esc(msg)}</p>` : ''; out.innerHTML = ''; return; }
+    const tot = { sheets: 0, part: 0, stock: 0, placed: 0, cuts: 0, unplaced: 0 };
+    results.forEach(({ res }) => {
+      tot.sheets += res.stats.sheetCount; tot.part += res.stats.partArea; tot.stock += res.stats.stockArea;
+      tot.cuts += res.stats.cutCount; tot.unplaced += res.unplaced.length;
+      tot.placed += res.sheets.reduce((a, s) => a + s.parts.length, 0);
+    });
     let html = `<div class="stats">
-      <div><b>${st.sheetCount}</b><span>sheet${st.sheetCount === 1 ? '' : 's'}</span></div>
-      <div><b>${st.yieldPct.toFixed(0)}%</b><span>yield</span></div>
-      <div><b>${totalQty}</b><span>parts placed</span></div>
-      <div><b>${st.cutCount}</b><span>cuts</span></div>
+      <div><b>${tot.sheets}</b><span>sheet${tot.sheets === 1 ? '' : 's'} total</span></div>
+      <div><b>${tot.stock ? ((100 * tot.part) / tot.stock).toFixed(0) : 0}%</b><span>yield</span></div>
+      <div><b>${tot.placed}</b><span>parts placed</span></div>
+      <div><b>${tot.cuts}</b><span>cuts</span></div>
     </div>`;
-    if (result.unplaced.length) {
-      const counts = {};
-      result.unplaced.forEach((u) => (counts[u.name] = (counts[u.name] || 0) + 1));
-      const tooBig = result.unplaced.filter((u) => !u.fitsEmpty);
-      html += `<div class="warn"><b>Didn't fit (${result.unplaced.length}):</b> ${Object.entries(counts).map(([n, c]) => `${esc(n)} ×${c}`).join(', ')}` +
-        (tooBig.length ? `<br>${tooBig.length} of these are bigger than the sheet${state.sheet.grain ? ' (try allowing rotation)' : ''}.` : '') + '</div>';
+    if (results.length > 1) {
+      html += '<ul class="by-stock">' + results.map(({ label, res }) =>
+        `<li><b>${esc(label)}</b>: ${res.stats.sheetCount} sheet${res.stats.sheetCount === 1 ? '' : 's'} of ${fmtDim(res.L, res.W)}, ${res.stats.yieldPct.toFixed(0)}% yield${res.unplaced.length ? `, <span class="bad">${res.unplaced.length} didn't fit</span>` : ''}</li>`).join('') + '</ul>';
     }
-    if (result.kerf > 0) html += `<p class="hint">Measurements in the cut steps are to the <b>near side of the blade</b>; the blade (${fmt(result.kerf)}) goes into the leftover side.</p>`;
+    const k = results[0].res.kerf;
+    if (k > 0) html += `<p class="hint">Measurements in the cut steps are to the <b>near side of the blade</b>; the blade (${fmt(k)}) goes into the leftover side.</p>`;
     sum.innerHTML = html;
 
     out.innerHTML = '';
-    result.sheets.forEach((s) => out.appendChild(renderSheet(s)));
+    results.forEach(({ label, stock, res }) => {
+      const sec = document.createElement('section');
+      sec.className = 'stock-result';
+      let h = results.length > 1 ? `<h2 class="stock-title">${esc(label)} <span class="hint">${fmtDim(res.L, res.W)}</span></h2>` : '';
+      if (res.unplaced.length) {
+        const counts = {};
+        res.unplaced.forEach((u) => (counts[u.name] = (counts[u.name] || 0) + 1));
+        const tooBig = res.unplaced.filter((u) => !u.fitsEmpty);
+        h += `<div class="warn"><b>Didn't fit on ${esc(label)} (${res.unplaced.length}):</b> ${Object.entries(counts).map(([n, c]) => `${esc(n)} ×${c}`).join(', ')}` +
+          (tooBig.length ? `<br>${tooBig.length} of these are bigger than the sheet${stock.grain ? ' (try allowing rotation)' : ''}.` : '') + '</div>';
+      }
+      sec.innerHTML = h;
+      res.sheets.forEach((s) => sec.appendChild(renderSheet(s, res, label, results.length > 1)));
+      out.appendChild(sec);
+    });
   }
 
-  function renderSheet(s) {
-    const { L, W, trim } = result;
+  function renderSheet(s, res, label, showLabel) {
+    const { L, W, trim } = res;
     const wrap = document.createElement('div');
     wrap.className = 'sheet';
     const pct = (100 * s.partArea) / (L * W);
-    wrap.innerHTML = `<h3>Sheet ${s.index} <span class="hint">${fmtDim(L, W)} · ${pct.toFixed(0)}% used</span></h3>`;
+    wrap.innerHTML = `<h3>${showLabel ? esc(label) + ' — ' : ''}Sheet ${s.index} of ${res.sheets.length} <span class="hint">${fmtDim(L, W)} · ${pct.toFixed(0)}% used</span></h3>`;
 
     const NS = 'http://www.w3.org/2000/svg';
     const pad = 2.5;
@@ -231,7 +329,7 @@
     svg.setAttribute('class', 'sheet-svg');
     const el = (tag, attrs, text) => {
       const e = document.createElementNS(NS, tag);
-      for (const k in attrs) e.setAttribute(k, attrs[k]);
+      for (const a in attrs) e.setAttribute(a, attrs[a]);
       if (text != null) e.textContent = text;
       svg.appendChild(e);
       return e;
@@ -243,9 +341,9 @@
 
     s.offcuts.forEach((o) => {
       el('rect', { x: o.x, y: o.y, width: o.w, height: o.h, fill: 'url(#hatch)', class: 'offcut' });
-      const label = `offcut ${fmtDim(o.w, o.h)}`;
-      const fs = Math.min(1.6, o.h / 3, (o.w * 0.9) / (label.length * 0.55));
-      if (fs >= 0.9) el('text', { x: o.x + o.w / 2, y: o.y + o.h / 2 + fs / 3, 'font-size': fs, class: 'offcut-label' }, label);
+      const text = `offcut ${fmtDim(o.w, o.h)}`;
+      const fs = Math.min(1.6, o.h / 3, (o.w * 0.9) / (text.length * 0.55));
+      if (fs >= 0.9) el('text', { x: o.x + o.w / 2, y: o.y + o.h / 2 + fs / 3, 'font-size': fs, class: 'offcut-label' }, text);
     });
 
     s.parts.forEach((p) => {
@@ -264,7 +362,7 @@
     });
 
     if (state.view.showCuts) {
-      const k = result.kerf;
+      const k = res.kerf;
       s.cuts.forEach((c) => {
         let x1, y1, x2, y2;
         if (c.o === 'H') { x1 = c.a; x2 = c.b; y1 = y2 = c.pos + k / 2; } else { y1 = c.a; y2 = c.b; x1 = x2 = c.pos + k / 2; }
@@ -279,8 +377,7 @@
     if (state.view.showCutList) {
       const ol = document.createElement('ol');
       ol.className = 'cutlist';
-      let pre = '';
-      if (trim > 0) pre = `<li class="pre">First trim ${fmt(trim)} off every edge of the sheet.</li>`;
+      const pre = trim > 0 ? `<li class="pre">First trim ${fmt(trim)} off every edge of the sheet.</li>` : '';
       ol.innerHTML = pre + s.cuts.map((c) => {
         const verb = c.o === 'H' ? 'Rip' : 'Crosscut';
         const edge = c.o === 'H' ? 'top' : 'left';
@@ -298,6 +395,7 @@
   /* ---------- bulk paste ---------- */
   function bulkAdd() {
     const lines = $('bulkText').value.split('\n').map((l) => l.trim()).filter(Boolean);
+    const stock = $('bulkStock').value || state.stocks[0].id;
     let added = 0;
     const bad = [];
     lines.forEach((line) => {
@@ -308,10 +406,9 @@
       if (cells.length && isNaN(parseLen(cells[0]))) { name = cells[0]; rest = cells.slice(1); }
       const [l, w, q] = rest;
       if (isNaN(parseLen(l)) || isNaN(parseLen(w))) { bad.push(line); return; }
-      state.parts.push({ name, length: l, width: w, qty: Math.max(1, parseInt(q, 10) || 1), rot });
+      state.parts.push({ name, length: l, width: w, qty: Math.max(1, parseInt(q, 10) || 1), rot, stock });
       added++;
     });
-    // drop empty placeholder rows
     state.parts = state.parts.filter((p) => p.name || String(p.length).trim() || String(p.width).trim());
     $('bulkText').value = bad.join('\n');
     renderParts(); changed();
@@ -338,7 +435,7 @@
     const rec = {
       ts: new Date().toISOString(), session: SESSION,
       type: document.querySelector('input[name=fbType]:checked').value, text,
-      context: $('fbAttach').checked ? { state, stats: result && result.stats, unplaced: result && result.unplaced.length, ua: navigator.userAgent } : null,
+      context: $('fbAttach').checked ? { state, results: results && results.map((r) => ({ label: r.label, stats: r.res.stats, unplaced: r.res.unplaced.length })), ua: navigator.userAgent } : null,
     };
     const ok = await send('/api/feedback', rec);
     $('fbText').value = '';
@@ -361,7 +458,9 @@
   $('modal').addEventListener('click', (e) => { if (e.target.id === 'modal') $('modal').hidden = true; });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('modal').hidden = true; });
 
+  $('addStock').onclick = addStock;
   bindSettings();
+  renderStocks();
   renderParts();
   run();
   flushQueue();

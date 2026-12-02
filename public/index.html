@@ -16,25 +16,20 @@
 
 <main class="layout">
   <section class="panel inputs">
-    <h2>Sheet</h2>
+    <h2>Saw</h2>
     <div class="grid2">
-      <label>Length (along grain)<input id="sheetLength" class="len" value="96"></label>
-      <label>Width<input id="sheetWidth" class="len" value="48"></label>
       <label>Blade kerf<input id="kerf" class="len" value="1/8"></label>
       <label>Edge trim (each side)<input id="trim" class="len" value="0"></label>
     </div>
-    <label class="check"><input type="checkbox" id="sheetGrain" checked> Sheet has grain (runs along length)</label>
 
-    <div class="sheet-mode">
-      <span class="lbl">Sheets for this job</span>
-      <label class="radio"><input type="radio" name="mode" value="unlimited" checked> As many as needed</label>
-      <label class="radio"><input type="radio" name="mode" value="limited"> Only <input id="sheetCount" type="number" min="1" value="1" class="num"> sheet(s)</label>
-    </div>
+    <h2>Sheet types</h2>
+    <div id="stocks"></div>
+    <div class="row-actions"><button id="addStock" class="ghost">+ Add sheet type</button></div>
 
     <h2>Parts</h2>
     <p class="hint">Enter <b>length along the grain</b> first. Fractions OK: <code>23 1/2</code>, <code>23-1/2</code>, <code>23.5</code>, <code>2' 3"</code>.</p>
-    <table class="parts">
-      <thead><tr><th>Name</th><th>Length</th><th>Width</th><th>Qty</th><th title="Allow the part to be turned 90° (ignores grain)">Rotate</th><th></th></tr></thead>
+    <table class="parts" id="partsTable">
+      <thead id="partsHead"></thead>
       <tbody id="partsBody"></tbody>
     </table>
     <div class="row-actions">
@@ -44,6 +39,7 @@
     </div>
     <div id="bulkBox" class="bulk" hidden>
       <p class="hint">One part per line: <code>name, length, width, qty</code> (qty optional). Add <code>, r</code> to allow rotation.</p>
+      <label id="bulkStockWrap">Sheet type for these <select id="bulkStock"></select></label>
       <textarea id="bulkText" rows="6" placeholder="Side, 30, 15 1/2, 2&#10;Shelf, 28 1/2, 15, 3, r"></textarea>
       <button id="bulkAdd">Add these</button>
     </div>

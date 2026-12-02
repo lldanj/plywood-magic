@@ -15,6 +15,7 @@ Give it your sheet size and a list of parts, and it shows:
 - **Edge trim.** Optionally trims damaged factory edges off every side before laying out parts.
 - **Grain.** Each part keeps the grain running along its length unless you tick **Rotate**. Turn off "Sheet has grain" for MDF and similar sheets.
 - **Guillotine cuts only.** Every cut goes all the way across the piece being cut, so the plan works on a table saw or track saw.
+- **Multiple sheet types.** Set up several stocks (e.g. 3/4" plywood, 1/4" back panel), each with its own size, grain and sheet limit, then pick a sheet type for each part.
 - **Choose the number of sheets for each job.** Use "as many as needed", or limit it to N sheets and see which parts don't fit.
 - **Paste a list.** Add many parts at once as `name, length, width, qty[, r]`.
 - **Print** a shop-friendly copy of the plan.
