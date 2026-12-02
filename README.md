@@ -4,6 +4,8 @@ A small browser app that plans how to cut parts out of sheets of plywood (or any
 
 **[⬇ Download](https://github.com/lldanj/plywood-magic/releases/latest/download/plywood-magic.zip)** · [Releases](https://github.com/lldanj/plywood-magic/releases)
 
+![Plywood Magic: 40 drawer parts laid out on one 4×8 sheet with numbered cuts](docs/screenshot.jpg)
+
 Give it your sheet size and a list of parts, and it shows:
 
 - a drawing of each sheet with every part placed, plus the leftover offcuts
