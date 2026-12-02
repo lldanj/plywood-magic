@@ -18,6 +18,7 @@ Give it your sheet size and a list of parts, and it shows:
 - **Multiple sheet types.** Set up several stocks (e.g. 3/4" plywood, 1/4" back panel), each with its own size, grain and sheet limit, then pick a sheet type for each part.
 - **Choose the number of sheets for each job.** Use "as many as needed", or limit it to N sheets and see which parts don't fit.
 - **Paste a list.** Add many parts at once as `name, length, width, qty[, r]`.
+- **Cut list.** One button produces a printable report with materials, a parts table, sheet drawings, parts and offcuts per sheet, and checkbox cut steps. An optional job name becomes its title.
 - **Print** a shop-friendly copy of the plan.
 - **`?` button** for notes (ideas, bugs). Notes are saved locally to `logs/feedback.jsonl`.
 

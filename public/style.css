@@ -104,3 +104,35 @@ table.parts.multi td:nth-child(2), table.parts.multi td:nth-child(3) { width: 64
 .stock-title { margin-top: 24px; font-size: 14px; color: var(--ink); text-transform: none; letter-spacing: 0; border-bottom: 2px solid var(--accent); padding-bottom: 4px; }
 .errors .note { color: var(--muted); }
 @media print { .stock-result { break-before: auto; } }
+
+/* job name + top buttons */
+.top-actions { display: flex; gap: 8px; }
+label.job { margin-bottom: 14px; }
+label.job input { margin-top: 3px; font-weight: 600; }
+
+/* cut list report */
+body.report-mode .layout { display: none; }
+.report { max-width: 1100px; margin: 0 auto; padding: 20px 24px 80px; }
+.report-toolbar { display: flex; justify-content: space-between; margin-bottom: 16px; }
+.report-body { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 24px 28px; }
+.rep-head h1 { margin: 0 0 4px; font-size: 24px; }
+.report h2 { margin-top: 22px; }
+table.rep { width: 100%; border-collapse: collapse; font-size: 13px; }
+table.rep th { text-align: left; font-size: 11px; color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); padding: 4px 8px; }
+table.rep td { border-bottom: 1px solid #f0e9df; padding: 5px 8px; }
+table.rep .n { text-align: right; }
+table.rep .bad, .report .bad { color: #a33; font-weight: 600; }
+.swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; border: 1px solid #5b4a36; vertical-align: middle; }
+.rep-sheet { break-inside: avoid; page-break-inside: avoid; }
+.rep-extra { font-size: 13px; margin: 8px 0 0; display: grid; gap: 2px; }
+.report .cutlist li::marker { font-weight: 700; }
+.report .cutlist li::before { content: "☐ "; color: var(--muted); }
+.report details > summary { pointer-events: none; list-style: none; font-weight: 600; color: var(--ink); }
+
+@media print {
+  body.report-mode .report { padding: 0; max-width: none; }
+  .report-toolbar { display: none !important; }
+  .report-body { border: none; padding: 0; }
+  body.report-mode details > summary { display: block; }
+  .rep-sheet { break-before: page; }
+}

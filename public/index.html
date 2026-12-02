@@ -10,12 +10,15 @@
 <header class="topbar">
   <h1>Plywood Cut Planner</h1>
   <div class="top-actions">
+    <button id="cutListBtn">Cut list</button>
     <button id="printBtn" class="ghost">Print</button>
   </div>
 </header>
 
 <main class="layout">
   <section class="panel inputs">
+    <label class="job">Job name <span class="hint">(optional — titles the cut list)</span><input id="jobName" placeholder="e.g. Garage drawers"></label>
+
     <h2>Saw</h2>
     <div class="grid2">
       <label>Blade kerf<input id="kerf" class="len" value="1/8"></label>
@@ -55,6 +58,14 @@
     <div id="sheets"></div>
   </section>
 </main>
+
+<section id="report" class="report" hidden>
+  <div class="report-toolbar">
+    <button id="reportBack" class="ghost">← Back to editor</button>
+    <button id="reportPrint">Print cut list</button>
+  </div>
+  <div id="reportBody" class="report-body"></div>
+</section>
 
 <button id="helpBtn" class="help-btn" title="Comments, ideas, bug reports">?</button>
 <div id="modal" class="modal" hidden>

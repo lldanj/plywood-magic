@@ -205,6 +205,8 @@
 
   /* ---------- settings bindings ---------- */
   function bindSettings() {
+    $('jobName').value = state.jobName || '';
+    $('jobName').oninput = (e) => { state.jobName = e.target.value; save(); };
     $('kerf').value = state.kerf;
     $('trim').value = state.trim;
     $('showCuts').checked = state.view.showCuts;
@@ -258,17 +260,19 @@
       return;
     }
     const budget = Math.max(150, Math.round(400 / groups.length));
-    results = groups.map((g) => ({ label: g.label, stock: g.stock, res: PlyOpt.optimize(Object.assign({ budgetMs: budget }, g.input)) }));
+    results = groups.map((g) => ({ label: g.label, stock: g.stock, input: g.input, res: PlyOpt.optimize(Object.assign({ budgetMs: budget }, g.input)) }));
     renderResult();
-    clearTimeout(logTimer);
-    logTimer = setTimeout(() => logEvent('optimize', {
+    // Snapshot now: by the time the debounced log fires, `results` may have changed or been cleared.
+    const snapshot = {
       kerf: groups[0].input.kerf, trim: groups[0].input.trim,
       stocks: groups.map((g, gi) => ({
         label: g.label, L: g.input.L, W: g.input.W, grain: g.stock.grain, mode: g.stock.mode, count: g.stock.count,
         parts: g.input.parts.map((p) => ({ n: p.name, l: p.l, w: p.w, q: p.qty, r: p.rot })),
         result: Object.assign({}, results[gi].res.stats, { unplaced: results[gi].res.unplaced.length }),
       })),
-    }), 4000);
+    };
+    clearTimeout(logTimer);
+    logTimer = setTimeout(() => logEvent('optimize', snapshot), 4000);
   }
 
   /* ---------- rendering ---------- */
@@ -315,7 +319,8 @@
     });
   }
 
-  function renderSheet(s, res, label, showLabel) {
+  function renderSheet(s, res, label, showLabel, opts) {
+    opts = opts || { cuts: state.view.showCuts, list: state.view.showCutList };
     const { L, W, trim } = res;
     const wrap = document.createElement('div');
     wrap.className = 'sheet';
@@ -361,7 +366,7 @@
       }
     });
 
-    if (state.view.showCuts) {
+    if (opts.cuts) {
       const k = res.kerf;
       s.cuts.forEach((c) => {
         let x1, y1, x2, y2;
@@ -374,7 +379,7 @@
     }
     wrap.appendChild(svg);
 
-    if (state.view.showCutList) {
+    if (opts.list) {
       const ol = document.createElement('ol');
       ol.className = 'cutlist';
       const pre = trim > 0 ? `<li class="pre">First trim ${fmt(trim)} off every edge of the sheet.</li>` : '';
@@ -390,6 +395,74 @@
       wrap.appendChild(det);
     }
     return wrap;
+  }
+
+  /* ---------- full cut list (report view) ---------- */
+  function openCutList() {
+    if (!results) {
+      $('inputErrors').innerHTML = '<div>There is no plan yet — add parts or fix the inputs first.</div>';
+      return;
+    }
+    const title = (state.jobName || '').trim() || 'Cut list';
+    const date = new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+    const { kerf, trim } = results[0].res;
+    const multiStock = results.length > 1;
+    let h = `<header class="rep-head"><h1>${esc(title)}</h1>
+      <div class="hint">${date} · Blade kerf ${fmt(kerf)} · Edge trim ${trim > 0 ? fmt(trim) + ' each side' : 'none (factory edges kept)'}</div></header>`;
+
+    const missing = results.reduce((a, r) => a + r.res.unplaced.length, 0);
+    if (missing) h += `<div class="warn"><b>${missing} part${missing === 1 ? '' : 's'} didn't fit</b> — see the Parts table.</div>`;
+
+    h += `<h2>Materials</h2><table class="rep"><thead><tr><th>Sheet type</th><th>Size</th><th>Grain</th><th>Sheets</th><th>Yield</th></tr></thead><tbody>` +
+      results.map(({ label, stock, res }) => `<tr><td>${esc(label)}</td><td>${fmtDim(res.L, res.W)}</td>
+        <td>${stock.grain ? 'Along length' : 'None'}</td>
+        <td><b>${res.stats.sheetCount}</b>${stock.mode === 'limited' ? ` <span class="hint">(limit ${stock.count})</span>` : ''}</td>
+        <td>${res.stats.yieldPct.toFixed(0)}%</td></tr>`).join('') + '</tbody></table>';
+
+    h += `<h2>Parts</h2><table class="rep"><thead><tr><th></th><th>Part</th><th class="n">Qty</th><th>Length × Width</th>${multiStock ? '<th>Sheet type</th>' : ''}<th>Rotate OK</th><th>Cut from</th></tr></thead><tbody>`;
+    results.forEach(({ label, input, res }) => {
+      input.parts.forEach((p, pi) => {
+        const on = new Map();
+        res.sheets.forEach((s) => s.parts.forEach((q) => { if (q.pi === pi) on.set(s.index, (on.get(s.index) || 0) + 1); }));
+        const miss = res.unplaced.filter((u) => u.pi === pi).length;
+        const where = [...on.entries()].map(([i, c]) => `sheet ${i}${c > 1 ? ` (×${c})` : ''}`).join(', ');
+        h += `<tr><td><span class="swatch" style="background:${PALETTE[pi % PALETTE.length]}"></span></td>
+          <td>${esc(p.name)}</td><td class="n">${p.qty}</td><td>${fmtDim(p.l, p.w)}</td>
+          ${multiStock ? `<td>${esc(label)}</td>` : ''}<td>${p.rot ? 'Yes' : '—'}</td>
+          <td>${where}${miss ? ` <span class="bad">${miss} didn't fit</span>` : ''}</td></tr>`;
+      });
+    });
+    h += '</tbody></table>';
+
+    const body = $('reportBody');
+    body.innerHTML = h;
+    results.forEach(({ label, res }) => {
+      res.sheets.forEach((s) => {
+        const block = renderSheet(s, res, label, multiStock, { cuts: true, list: true });
+        block.classList.add('rep-sheet');
+        const counts = {};
+        s.parts.forEach((p) => (counts[p.name] = (counts[p.name] || 0) + 1));
+        const keep = s.offcuts.filter((o) => Math.min(o.w, o.h) >= 3).sort((a, b) => b.w * b.h - a.w * a.h);
+        const extra = document.createElement('div');
+        extra.className = 'rep-extra';
+        extra.innerHTML = `<div><b>Parts on this sheet:</b> ${Object.entries(counts).map(([n, c]) => `${esc(n)} ×${c}`).join(', ')}</div>` +
+          (keep.length ? `<div><b>Offcuts:</b> ${keep.map((o) => fmtDim(o.w, o.h)).join(', ')}</div>` : '');
+        block.insertBefore(extra, block.querySelector('details'));
+        body.appendChild(block);
+      });
+    });
+
+    document.body.classList.add('report-mode');
+    $('report').hidden = false;
+    window.scrollTo(0, 0);
+    logEvent('cut_list_open', {
+      sheets: results.reduce((a, r) => a + r.res.stats.sheetCount, 0),
+      stockTypes: results.length, unplaced: missing, named: !!(state.jobName || '').trim(),
+    });
+  }
+  function closeCutList() {
+    document.body.classList.remove('report-mode');
+    $('report').hidden = true;
   }
 
   /* ---------- bulk paste ---------- */
@@ -451,7 +524,10 @@
     if (!state.parts.length) return;
     state.parts = []; addPart(); logEvent('clear_parts');
   };
-  $('printBtn').onclick = () => { logEvent('print'); window.print(); };
+  $('printBtn').onclick = () => { logEvent('print', { view: document.body.classList.contains('report-mode') ? 'cutlist' : 'editor' }); window.print(); };
+  $('cutListBtn').onclick = openCutList;
+  $('reportBack').onclick = closeCutList;
+  $('reportPrint').onclick = () => { logEvent('print', { view: 'cutlist' }); window.print(); };
   $('helpBtn').onclick = openModal;
   $('fbCancel').onclick = () => ($('modal').hidden = true);
   $('fbSend').onclick = sendFeedback;
