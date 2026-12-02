@@ -14,7 +14,9 @@
       localStorage.setItem(QUEUE_KEY, JSON.stringify(q.slice(-500)));
     } catch (e) { /* ignore */ }
   }
+  const NO_SERVER = location.protocol === 'file:';
   async function send(url, rec) {
+    if (NO_SERVER) return false;
     try {
       const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(rec) });
       if (!r.ok) throw new Error(r.status);
@@ -22,6 +24,7 @@
     } catch (e) { queue(url, rec); return false; }
   }
   async function flushQueue() {
+    if (NO_SERVER) return;
     let q;
     try { q = JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]'); } catch (e) { q = []; }
     if (!q.length) return;
@@ -29,11 +32,13 @@
     for (const { url, rec } of q) await send(url, rec);
   }
   function logEvent(event, data) {
+    if (NO_SERVER) return;
     send('/api/log', { ts: new Date().toISOString(), session: SESSION, event, data: data || {} });
   }
   window.addEventListener('error', (e) => logEvent('js_error', { msg: e.message, src: e.filename, line: e.lineno }));
   window.addEventListener('pagehide', () => {
     const rec = { ts: new Date().toISOString(), session: SESSION, event: 'session_end', data: { seconds: Math.round((Date.now() - startedAt) / 1000) } };
+    if (NO_SERVER) return;
     if (!navigator.sendBeacon('/api/log', new Blob([JSON.stringify(rec)], { type: 'application/json' }))) queue('/api/log', rec);
   });
 
@@ -491,6 +496,7 @@
 
   /* ---------- feedback modal ---------- */
   async function loadHistory() {
+    if (NO_SERVER) { $('fbList').innerHTML = '<li class="hint">Notes are saved only when the app runs through its local server (start.command or start.bat).</li>'; return; }
     try {
       const r = await fetch('/api/feedback');
       const list = await r.json();
@@ -510,6 +516,7 @@
       type: document.querySelector('input[name=fbType]:checked').value, text,
       context: $('fbAttach').checked ? { state, results: results && results.map((r) => ({ label: r.label, stats: r.res.stats, unplaced: r.res.unplaced.length })), ua: navigator.userAgent } : null,
     };
+    if (NO_SERVER) { $('fbStatus').textContent = 'Not saved: notes need the local server (start.command or start.bat).'; return; }
     const ok = await send('/api/feedback', rec);
     $('fbText').value = '';
     $('fbStatus').textContent = ok ? 'Saved. Thanks!' : 'Server offline — saved locally, will send next time.';
