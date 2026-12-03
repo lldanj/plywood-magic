@@ -5,6 +5,8 @@
   const QUEUE_KEY = 'plywood.pending.v1';
   const SESSION = Math.random().toString(36).slice(2, 10);
   const startedAt = Date.now();
+  const APP_VERSION = '1.1.0';
+  const FEEDBACK_REPO = 'lldanj/plywood-magic-feedback';
 
   /* ---------- logging ---------- */
   function queue(url, rec) {
@@ -80,6 +82,8 @@
       { name: 'Shelf', length: '28 1/2', width: '15', qty: 3, rot: false, stock: 's1' },
     ],
     view: { showCuts: true, showCutList: true },
+    layout: 'strip',
+    breakdown: { on: false, max: '48', custom: '' },
   };
   let state;
   try { state = JSON.parse(localStorage.getItem(STORE_KEY)) || defaults; } catch (e) { state = defaults; }
@@ -218,6 +222,15 @@
     $('showCutList').checked = state.view.showCutList;
     $('kerf').oninput = (e) => { state.kerf = e.target.value; changed(); };
     $('trim').oninput = (e) => { state.trim = e.target.value; changed(); };
+    const bd = state.breakdown;
+    $('bdOn').checked = bd.on;
+    $('bdMax').value = bd.max;
+    $('bdCustom').value = bd.custom || '';
+    const syncBd = () => { $('bdOpts').classList.toggle('off', !bd.on); $('bdCustom').hidden = bd.max !== 'custom'; };
+    syncBd();
+    $('bdOn').onchange = (e) => { bd.on = e.target.checked; syncBd(); changed(); };
+    $('bdMax').onchange = (e) => { bd.max = e.target.value; syncBd(); if (bd.max === 'custom') $('bdCustom').focus(); changed(); };
+    $('bdCustom').oninput = (e) => { bd.custom = e.target.value; changed(); };
     $('showCuts').onchange = (e) => { state.view.showCuts = e.target.checked; save(); renderResult(); };
     $('showCutList').onchange = (e) => { state.view.showCutList = e.target.checked; save(); renderResult(); };
   }
@@ -228,6 +241,13 @@
     const kerf = parseLen(state.kerf), trim = parseLen(state.trim);
     if (!(kerf >= 0)) errs.push('Kerf isn\'t a valid measurement.');
     if (!(trim >= 0)) errs.push('Edge trim isn\'t a valid measurement.');
+    let bdMax = null;
+    if (state.breakdown.on) {
+      const b = state.breakdown;
+      bdMax = b.max === 'custom' ? parseLen(b.custom) : parseFloat(b.max);
+      if (!(bdMax > 0)) { errs.push('Breakdown saw: enter its longest cut.'); bdMax = null; }
+    }
+    const notes = [];
     const groups = state.stocks.map((s) => ({
       stock: s, label: stockLabel(s),
       input: { L: parseLen(s.length), W: parseLen(s.width), kerf, trim, maxSheets: s.mode === 'limited' ? s.count : Infinity, parts: [] },
@@ -246,8 +266,13 @@
       const { L, W } = g.input;
       if (!(L > 0) || !(W > 0)) errs.push(`${g.label}: sheet length and width need valid measurements.`);
       else if (trim >= 0 && (L - 2 * trim <= 0 || W - 2 * trim <= 0)) errs.push(`${g.label}: edge trim is larger than the sheet.`);
+      else if (bdMax) {
+        const shortSide = Math.min(L, W) - 2 * trim;
+        if (bdMax + 1e-6 < shortSide) notes.push(`${g.label}: your breakdown saw (${fmt(bdMax)}) can't cut across this ${fmtDim(L, W)} sheet, so it's planned for the table saw only.`);
+        else g.input.bdMax = bdMax;
+      }
     });
-    return { errs, groups: used };
+    return { errs, notes, groups: used };
   }
 
   let results = null, runTimer = null, logTimer = null;
@@ -257,23 +282,31 @@
     runTimer = setTimeout(run, 300);
   }
   function run() {
-    const { errs, groups } = readInput();
-    $('inputErrors').innerHTML = errs.map((e) => `<div>${esc(e)}</div>`).join('');
+    const { errs, notes, groups } = readInput();
+    $('inputErrors').innerHTML = errs.map((e) => `<div>${esc(e)}</div>`).join('') + (notes || []).map((n) => `<div class="note">${esc(n)}</div>`).join('');
     if (errs.length || !groups.length) {
       results = null;
       renderResult(errs.length ? null : 'Add some parts to see a cutting plan.');
       return;
     }
-    const budget = Math.max(150, Math.round(400 / groups.length));
-    results = groups.map((g) => ({ label: g.label, stock: g.stock, input: g.input, res: PlyOpt.optimize(Object.assign({ budgetMs: budget }, g.input)) }));
+    const budget = Math.max(100, Math.round(220 / groups.length));
+    results = groups.map((g) => {
+      const both = {
+        strip: PlyOpt.optimize(Object.assign({ budgetMs: budget, mode: 'strip' }, g.input)),
+        yield: PlyOpt.optimize(Object.assign({ budgetMs: budget, mode: 'yield' }, g.input)),
+      };
+      return { label: g.label, stock: g.stock, input: g.input, both, res: both[state.layout] || both.strip };
+    });
     renderResult();
     // Snapshot now: by the time the debounced log fires, `results` may have changed or been cleared.
     const snapshot = {
-      kerf: groups[0].input.kerf, trim: groups[0].input.trim,
+      kerf: groups[0].input.kerf, trim: groups[0].input.trim, layout: state.layout,
+      breakdown: state.breakdown.on ? (groups[0].input.bdMax || 'n/a') : null,
       stocks: groups.map((g, gi) => ({
         label: g.label, L: g.input.L, W: g.input.W, grain: g.stock.grain, mode: g.stock.mode, count: g.stock.count,
         parts: g.input.parts.map((p) => ({ n: p.name, l: p.l, w: p.w, q: p.qty, r: p.rot })),
         result: Object.assign({}, results[gi].res.stats, { unplaced: results[gi].res.unplaced.length }),
+        alt: (({ sheetCount, setups, cutCount }) => ({ sheetCount, setups, cutCount }))(results[gi].both[state.layout === 'strip' ? 'yield' : 'strip'].stats),
       })),
     };
     clearTimeout(logTimer);
@@ -286,10 +319,10 @@
   function renderResult(msg) {
     const sum = $('summary'), out = $('sheets');
     if (!results) { sum.innerHTML = msg ? `<p class="hint">${esc(msg)}</p>` : ''; out.innerHTML = ''; return; }
-    const tot = { sheets: 0, part: 0, stock: 0, placed: 0, cuts: 0, unplaced: 0 };
+    const tot = { sheets: 0, part: 0, stock: 0, placed: 0, cuts: 0, unplaced: 0, setups: 0 };
     results.forEach(({ res }) => {
       tot.sheets += res.stats.sheetCount; tot.part += res.stats.partArea; tot.stock += res.stats.stockArea;
-      tot.cuts += res.stats.cutCount; tot.unplaced += res.unplaced.length;
+      tot.cuts += res.stats.cutCount; tot.unplaced += res.unplaced.length; tot.setups += res.stats.setups;
       tot.placed += res.sheets.reduce((a, s) => a + s.parts.length, 0);
     });
     let html = `<div class="stats">
@@ -297,7 +330,9 @@
       <div><b>${tot.stock ? ((100 * tot.part) / tot.stock).toFixed(0) : 0}%</b><span>yield</span></div>
       <div><b>${tot.placed}</b><span>parts placed</span></div>
       <div><b>${tot.cuts}</b><span>cuts</span></div>
+      <div title="Times you change the rip fence or crosscut stop"><b>${tot.setups}</b><span>saw setups</span></div>
     </div>`;
+    html += layoutChooser();
     if (results.length > 1) {
       html += '<ul class="by-stock">' + results.map(({ label, res }) =>
         `<li><b>${esc(label)}</b>: ${res.stats.sheetCount} sheet${res.stats.sheetCount === 1 ? '' : 's'} of ${fmtDim(res.L, res.W)}, ${res.stats.yieldPct.toFixed(0)}% yield${res.unplaced.length ? `, <span class="bad">${res.unplaced.length} didn't fit</span>` : ''}</li>`).join('') + '</ul>';
@@ -320,12 +355,69 @@
       }
       sec.innerHTML = h;
       res.sheets.forEach((s) => sec.appendChild(renderSheet(s, res, label, results.length > 1)));
+      if (state.view.showCutList) sec.appendChild(renderSequence(res));
       out.appendChild(sec);
     });
+    out.querySelectorAll('input[name=layout]').forEach((r) => (r.onchange = () => setLayout(r.value)));
+    $('summary').querySelectorAll('input[name=layout]').forEach((r) => (r.onchange = () => setLayout(r.value)));
+  }
+
+  function setLayout(v) {
+    state.layout = v;
+    save();
+    results.forEach((r) => (r.res = r.both[v]));
+    renderResult();
+    logEvent('layout_choice', { layout: v });
+  }
+
+  function layoutChooser() {
+    const sum = (mode) => results.reduce((a, r) => {
+      const st = r.both[mode].stats;
+      a.sheets += st.sheetCount; a.setups += st.setups; a.cuts += st.cutCount; a.unplaced += r.both[mode].unplaced.length;
+      return a;
+    }, { sheets: 0, setups: 0, cuts: 0, unplaced: 0 });
+    const S = sum('strip'), Y = sum('yield');
+    const line = (t) => `${t.sheets} sheet${t.sheets === 1 ? '' : 's'} · ${t.setups} setup${t.setups === 1 ? '' : 's'} · ${t.cuts} cuts${t.unplaced ? ` · <span class="bad">${t.unplaced} don't fit</span>` : ''}`;
+    const yieldBetter = Y.unplaced < S.unplaced || (Y.unplaced === S.unplaced && Y.sheets < S.sheets);
+    return `<div class="layouts">
+      <label class="radio ${state.layout === 'strip' ? 'on' : ''}"><input type="radio" name="layout" value="strip" ${state.layout === 'strip' ? 'checked' : ''}>
+        <span><b>Strip cutting</b>${yieldBetter ? '' : ' <span class="tag rec">recommended</span>'}<br><span class="hint">Rip strips, then crosscut. ${line(S)}</span></span></label>
+      <label class="radio ${state.layout === 'yield' ? 'on' : ''}"><input type="radio" name="layout" value="yield" ${state.layout === 'yield' ? 'checked' : ''}>
+        <span><b>Max yield</b>${yieldBetter ? ' <span class="tag rec">saves material</span>' : ''}<br><span class="hint">Tightest packing. ${line(Y)}</span></span></label>
+    </div>`;
+  }
+
+  function cutText(c, multiSheet) {
+    const verb = c.o === 'H' ? 'Rip' : 'Crosscut';
+    const edge = c.o === 'H' ? 'top' : 'left';
+    const what = c.pieceW >= 0 ? `the ${fmtDim(c.pieceW, c.pieceH)} piece` : 'the piece';
+    return `${multiSheet ? `<span class="sh">Sheet ${c.sheet}</span> ` : ''}<b>${verb}</b> ${what} at <b>${fmt(c.off)}</b> from its ${edge} edge`;
+  }
+
+  function renderSequence(res) {
+    const det = document.createElement('details');
+    det.open = true;
+    det.className = 'sequence';
+    const multiSheet = res.sheets.length > 1;
+    const st = res.stats;
+    det.innerHTML = `<summary>Cut order: ${st.cutCount} cuts, ${st.setups} saw setup${st.setups === 1 ? '' : 's'}${st.breakdownCuts ? `, ${st.breakdownCuts} breakdown cut${st.breakdownCuts === 1 ? '' : 's'} first` : ''}</summary>`;
+    const body = document.createElement('div');
+    let html = res.trim > 0 ? `<p class="pre">First trim ${fmt(res.trim)} off every edge of each sheet.</p>` : '';
+    let setupNo = 0;
+    res.sequence.forEach((g) => {
+      let title;
+      if (g.type === 'breakdown') title = `Break down ${multiSheet ? 'the sheets' : 'the sheet'}: track / circular saw${res.bdMax && isFinite(res.bdMax) ? ` (cuts up to ${fmt(res.bdMax)})` : ''}`;
+      else title = `Setup ${++setupNo}: ` + (g.type === 'rip' ? `rip fence at ${fmt(g.value)}` : `crosscut stop at ${fmt(g.value)}`);
+      html += `<div class="setup ${g.type}"><h4>${title} <span class="hint">${g.cuts.length} cut${g.cuts.length === 1 ? '' : 's'}</span></h4><ol class="cutlist">` +
+        g.cuts.map((c) => `<li value="${c.n}">${cutText(c, multiSheet)}</li>`).join('') + '</ol></div>';
+    });
+    body.innerHTML = html;
+    det.appendChild(body);
+    return det;
   }
 
   function renderSheet(s, res, label, showLabel, opts) {
-    opts = opts || { cuts: state.view.showCuts, list: state.view.showCutList };
+    opts = opts || { cuts: state.view.showCuts };
     const { L, W, trim } = res;
     const wrap = document.createElement('div');
     wrap.className = 'sheet';
@@ -376,29 +468,14 @@
       s.cuts.forEach((c) => {
         let x1, y1, x2, y2;
         if (c.o === 'H') { x1 = c.a; x2 = c.b; y1 = y2 = c.pos + k / 2; } else { y1 = c.a; y2 = c.b; x1 = x2 = c.pos + k / 2; }
-        el('line', { x1, y1, x2, y2, class: 'cutline' });
+        el('line', { x1, y1, x2, y2, class: 'cutline' + (c.bd ? ' bd' : '') });
         const bx = c.o === 'H' ? x1 + 1.4 : x1, by = c.o === 'H' ? y1 : y1 + 1.4;
-        el('circle', { cx: bx, cy: by, r: 1.1, class: 'cut-badge' });
+        el('circle', { cx: bx, cy: by, r: 1.1, class: 'cut-badge' + (c.bd ? ' bd' : '') });
         el('text', { x: bx, y: by + 0.45, 'font-size': 1.25, class: 'cut-num' }, c.n);
       });
     }
     wrap.appendChild(svg);
 
-    if (opts.list) {
-      const ol = document.createElement('ol');
-      ol.className = 'cutlist';
-      const pre = trim > 0 ? `<li class="pre">First trim ${fmt(trim)} off every edge of the sheet.</li>` : '';
-      ol.innerHTML = pre + s.cuts.map((c) => {
-        const verb = c.o === 'H' ? 'Rip' : 'Crosscut';
-        const edge = c.o === 'H' ? 'top' : 'left';
-        return `<li value="${c.n}"><b>${verb}</b> the ${fmtDim(c.pieceW, c.pieceH)} piece at <b>${fmt(c.off)}</b> from its ${edge} edge</li>`;
-      }).join('');
-      const det = document.createElement('details');
-      det.open = true;
-      det.innerHTML = `<summary>Cut steps (${s.cuts.length})</summary>`;
-      det.appendChild(ol);
-      wrap.appendChild(det);
-    }
     return wrap;
   }
 
@@ -413,16 +490,17 @@
     const { kerf, trim } = results[0].res;
     const multiStock = results.length > 1;
     let h = `<header class="rep-head"><h1>${esc(title)}</h1>
-      <div class="hint">${date} · Blade kerf ${fmt(kerf)} · Edge trim ${trim > 0 ? fmt(trim) + ' each side' : 'none (factory edges kept)'}</div></header>`;
+      <div class="hint">${date} · Blade kerf ${fmt(kerf)} · Edge trim ${trim > 0 ? fmt(trim) + ' each side' : 'none (factory edges kept)'}
+        · ${state.layout === 'strip' ? 'Strip cutting' : 'Max yield'}${results[0].res.bdMax ? ` · Breakdown saw up to ${isFinite(results[0].res.bdMax) ? fmt(results[0].res.bdMax) : 'any length'}` : ''}</div></header>`;
 
     const missing = results.reduce((a, r) => a + r.res.unplaced.length, 0);
     if (missing) h += `<div class="warn"><b>${missing} part${missing === 1 ? '' : 's'} didn't fit</b> — see the Parts table.</div>`;
 
-    h += `<h2>Materials</h2><table class="rep"><thead><tr><th>Sheet type</th><th>Size</th><th>Grain</th><th>Sheets</th><th>Yield</th></tr></thead><tbody>` +
+    h += `<h2>Materials</h2><table class="rep"><thead><tr><th>Sheet type</th><th>Size</th><th>Grain</th><th>Sheets</th><th>Yield</th><th>Saw setups</th></tr></thead><tbody>` +
       results.map(({ label, stock, res }) => `<tr><td>${esc(label)}</td><td>${fmtDim(res.L, res.W)}</td>
         <td>${stock.grain ? 'Along length' : 'None'}</td>
         <td><b>${res.stats.sheetCount}</b>${stock.mode === 'limited' ? ` <span class="hint">(limit ${stock.count})</span>` : ''}</td>
-        <td>${res.stats.yieldPct.toFixed(0)}%</td></tr>`).join('') + '</tbody></table>';
+        <td>${res.stats.yieldPct.toFixed(0)}%</td><td>${res.stats.setups}</td></tr>`).join('') + '</tbody></table>';
 
     h += `<h2>Parts</h2><table class="rep"><thead><tr><th></th><th>Part</th><th class="n">Qty</th><th>Length × Width</th>${multiStock ? '<th>Sheet type</th>' : ''}<th>Rotate OK</th><th>Cut from</th></tr></thead><tbody>`;
     results.forEach(({ label, input, res }) => {
@@ -443,7 +521,7 @@
     body.innerHTML = h;
     results.forEach(({ label, res }) => {
       res.sheets.forEach((s) => {
-        const block = renderSheet(s, res, label, multiStock, { cuts: true, list: true });
+        const block = renderSheet(s, res, label, multiStock, { cuts: true });
         block.classList.add('rep-sheet');
         const counts = {};
         s.parts.forEach((p) => (counts[p.name] = (counts[p.name] || 0) + 1));
@@ -452,9 +530,13 @@
         extra.className = 'rep-extra';
         extra.innerHTML = `<div><b>Parts on this sheet:</b> ${Object.entries(counts).map(([n, c]) => `${esc(n)} ×${c}`).join(', ')}</div>` +
           (keep.length ? `<div><b>Offcuts:</b> ${keep.map((o) => fmtDim(o.w, o.h)).join(', ')}</div>` : '');
-        block.insertBefore(extra, block.querySelector('details'));
+        block.appendChild(extra);
         body.appendChild(block);
       });
+      const seq = renderSequence(res);
+      seq.classList.add('rep-seq');
+      if (multiStock) seq.querySelector('summary').textContent = `${label}: ` + seq.querySelector('summary').textContent;
+      body.appendChild(seq);
     });
 
     document.body.classList.add('report-mode');
@@ -496,7 +578,7 @@
 
   /* ---------- feedback modal ---------- */
   async function loadHistory() {
-    if (NO_SERVER) { $('fbList').innerHTML = '<li class="hint">Notes are saved only when the app runs through its local server (start.command or start.bat).</li>'; return; }
+    if (NO_SERVER) { $('fbList').innerHTML = '<li class="hint">No local copies when the app is opened as a file. See all notes on GitHub (link above).</li>'; return; }
     try {
       const r = await fetch('/api/feedback');
       const list = await r.json();
@@ -508,6 +590,27 @@
     $('modal').hidden = false; $('fbStatus').textContent = ''; $('fbText').focus();
     loadHistory(); logEvent('feedback_open');
   }
+  function contextSummary() {
+    const lines = [`- App version: ${APP_VERSION}`];
+    lines.push(`- Layout: ${state.layout === 'strip' ? 'strip cutting' : 'max yield'}; breakdown: ${state.breakdown.on ? (state.breakdown.max === 'custom' ? state.breakdown.custom : state.breakdown.max + '"') : 'off'}`);
+    lines.push(`- Kerf ${state.kerf}, edge trim ${state.trim}`);
+    state.stocks.forEach((st) => lines.push(`- Sheet type "${stockLabel(st)}": ${st.length} × ${st.width}, ${st.grain ? 'grain' : 'no grain'}, ${st.mode === 'limited' ? 'limit ' + st.count : 'as many as needed'}`));
+    const parts = state.parts.filter((p) => p.name || p.length);
+    lines.push(`- Parts (${parts.length}): ` + parts.slice(0, 40).map((p) => `${p.name || '?'} ${p.length} × ${p.width} ×${p.qty}${p.rot ? ' r' : ''}${multi() ? ' [' + stockLabel(stockById(p.stock)) + ']' : ''}`).join('; ') + (parts.length > 40 ? '; …' : ''));
+    if (results) results.forEach((r) => lines.push(`- Result "${r.label}": ${r.res.stats.sheetCount} sheet(s), ${r.res.stats.yieldPct.toFixed(0)}% yield, ${r.res.stats.setups} setups, ${r.res.stats.cutCount} cuts, ${r.res.unplaced.length} didn't fit`));
+    lines.push(`- Browser: ${navigator.userAgent}`);
+    return lines.join('\n');
+  }
+
+  function githubIssueUrl(type, text, withContext) {
+    const title = `[${type}] ${text.replace(/\s+/g, ' ').slice(0, 70)}${text.length > 70 ? '…' : ''}`;
+    let body = text;
+    if (withContext) body += `\n\n---\n<details><summary>App details</summary>\n\n${contextSummary()}\n\n</details>`;
+    if (body.length > 6000) body = body.slice(0, 6000) + '\n…(trimmed)';
+    const label = { bug: 'bug', idea: 'idea', question: 'question' }[type];
+    return `https://github.com/${FEEDBACK_REPO}/issues/new?` + new URLSearchParams(Object.assign({ title, body }, label ? { labels: label } : {})).toString();
+  }
+
   async function sendFeedback() {
     const text = $('fbText').value.trim();
     if (!text) { $('fbStatus').textContent = 'Write something first.'; return; }
@@ -516,11 +619,12 @@
       type: document.querySelector('input[name=fbType]:checked').value, text,
       context: $('fbAttach').checked ? { state, results: results && results.map((r) => ({ label: r.label, stats: r.res.stats, unplaced: r.res.unplaced.length })), ua: navigator.userAgent } : null,
     };
-    if (NO_SERVER) { $('fbStatus').textContent = 'Not saved: notes need the local server (start.command or start.bat).'; return; }
-    const ok = await send('/api/feedback', rec);
+    window.open(githubIssueUrl(rec.type, text, $('fbAttach').checked), '_blank', 'noopener');
+    logEvent('feedback_github', { type: rec.type });
+    let saved = false;
+    if (!NO_SERVER) { saved = await send('/api/feedback', rec); loadHistory(); }
     $('fbText').value = '';
-    $('fbStatus').textContent = ok ? 'Saved. Thanks!' : 'Server offline — saved locally, will send next time.';
-    loadHistory();
+    $('fbStatus').innerHTML = `GitHub opened in a new tab: click <b>Create</b> there to send it.${saved ? ' A copy is saved on this computer too.' : ''}`;
   }
 
   /* ---------- wire up ---------- */
@@ -549,5 +653,6 @@
   flushQueue();
   logEvent('open', { parts: state.parts.length, w: innerWidth, h: innerHeight });
 
+  $('fbIssuesLink').href = `https://github.com/${FEEDBACK_REPO}/issues`;
   window.__ply = { parseLen, fmt }; // for quick console checks
 })();

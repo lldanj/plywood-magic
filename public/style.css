@@ -136,3 +136,42 @@ table.rep .bad, .report .bad { color: #a33; font-weight: 600; }
   body.report-mode details > summary { display: block; }
   .rep-sheet { break-before: page; }
 }
+
+/* breakdown saw */
+.breakdown { margin-top: 12px; padding: 8px 12px 10px; border: 1px dashed var(--line); border-radius: 8px; }
+.breakdown .check { margin-top: 0; }
+.bd-opts { margin-top: 8px; }
+.bd-opts.off { opacity: .45; pointer-events: none; }
+.bd-opts select { font: inherit; border: 1px solid var(--line); border-radius: 6px; padding: 5px 6px; background: #fffdfa; margin: 3px 6px 0 0; }
+.bd-opts #bdCustom { width: 80px; display: inline-block; }
+.bd-opts #bdCustom[hidden] { display: none; }
+.bd-opts .hint { margin-bottom: 0; }
+
+/* layout chooser */
+.layouts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+@media (max-width: 1100px) { .layouts { grid-template-columns: 1fr; } }
+.layouts label.radio { align-items: flex-start; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 0; cursor: pointer; background: #fffdfa; }
+.layouts label.radio.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; background: #fdf6ee; }
+.layouts input { margin-top: 3px; }
+.layouts .hint { margin: 0; }
+.tag.rec { background: #dcefdc; color: #245c2a; text-transform: none; font-size: 11px; }
+.bad { color: #a33; font-weight: 600; }
+
+/* cut order */
+.sequence { margin-top: 18px; padding-top: 10px; border-top: 1px solid var(--line); }
+.sequence > summary { font-weight: 600; color: var(--ink); font-size: 14px; }
+.sequence .setup { margin-top: 10px; break-inside: avoid; }
+.sequence h4 { margin: 0 0 4px; font-size: 13px; }
+.sequence .setup.breakdown h4 { color: #1f5fa8; }
+.sequence .cutlist { columns: 2; }
+.sequence .pre { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+.sh { font-size: 11px; background: #f1ebe2; border-radius: 4px; padding: 0 4px; color: var(--muted); }
+.cutline.bd { stroke: #1f5fa8; stroke-width: .3; }
+.cut-badge.bd { fill: #1f5fa8; }
+.errors .note { color: #8a5a00; }
+.report .sequence { border-top: none; }
+.report .sequence > summary { pointer-events: none; list-style: none; font-size: 16px; }
+@media print {
+  .rep-seq { break-before: page; }
+  body.report-mode .sequence > summary { display: block; }
+}

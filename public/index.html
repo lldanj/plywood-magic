@@ -24,6 +24,20 @@
       <label>Blade kerf<input id="kerf" class="len" value="1/8"></label>
       <label>Edge trim (each side)<input id="trim" class="len" value="0"></label>
     </div>
+    <div class="breakdown">
+      <label class="check"><input type="checkbox" id="bdOn"> Break down sheets first with a track / circular saw</label>
+      <div id="bdOpts" class="bd-opts">
+        <label>Longest cut it can make
+          <select id="bdMax">
+            <option value="48">48"</option>
+            <option value="96">96"</option>
+            <option value="custom">Other…</option>
+          </select>
+          <input id="bdCustom" class="len" placeholder="e.g. 62" hidden>
+        </label>
+        <p class="hint">Breakdown cuts stay within this length. The rest is planned for the table saw. Leave this unchecked to plan everything, including full-sheet rips, on the table saw.</p>
+      </div>
+    </div>
 
     <h2>Sheet types</h2>
     <div id="stocks"></div>
@@ -53,7 +67,7 @@
     <div id="summary" class="summary"></div>
     <div class="view-opts">
       <label class="check"><input type="checkbox" id="showCuts" checked> Show cut numbers</label>
-      <label class="check"><input type="checkbox" id="showCutList" checked> Show step-by-step cuts</label>
+      <label class="check"><input type="checkbox" id="showCutList" checked> Show cut order</label>
     </div>
     <div id="sheets"></div>
   </section>
@@ -71,7 +85,7 @@
 <div id="modal" class="modal" hidden>
   <div class="modal-card">
     <h2>Send a note</h2>
-    <p class="hint">Ideas, bugs, anything. Saved to <code>logs/feedback.jsonl</code> for Claude to read next time.</p>
+    <p class="hint">Ideas, bugs, questions, anything. <b>Send to GitHub</b> opens your note in the private feedback inbox; click <b>Create</b> there to send it. You need a GitHub account with access to the inbox. <a id="fbIssuesLink" target="_blank" rel="noopener">See all notes</a></p>
     <div class="fb-types">
       <label class="radio"><input type="radio" name="fbType" value="idea" checked> Idea</label>
       <label class="radio"><input type="radio" name="fbType" value="bug"> Bug</label>
@@ -83,9 +97,9 @@
     <div class="modal-actions">
       <span id="fbStatus" class="hint"></span>
       <button id="fbCancel" class="ghost">Close</button>
-      <button id="fbSend">Save note</button>
+      <button id="fbSend">Send to GitHub</button>
     </div>
-    <details id="fbHistory"><summary>Previous notes</summary><ul id="fbList"></ul></details>
+    <details id="fbHistory"><summary>Notes saved on this computer</summary><ul id="fbList"></ul></details>
   </div>
 </div>
 

@@ -4,7 +4,7 @@ A small browser app that plans how to cut parts out of sheets of plywood (or any
 
 **[⬇ Download](https://github.com/lldanj/plywood-magic/releases/latest/download/plywood-magic.zip)** · [Releases](https://github.com/lldanj/plywood-magic/releases)
 
-![Plywood Magic: 40 drawer parts laid out on one 4×8 sheet with numbered cuts](docs/screenshot.jpg)
+![Plywood Magic: drawer parts in strips on a 4×8 sheet, with the strip vs max-yield chooser and numbered cuts](docs/screenshot.jpg)
 
 Give it your sheet size and a list of parts, and it shows:
 
@@ -19,12 +19,15 @@ Give it your sheet size and a list of parts, and it shows:
 - **Edge trim.** Optionally trims damaged factory edges off every side before laying out parts.
 - **Grain.** Each part keeps the grain running along its length unless you tick **Rotate**. Turn off "Sheet has grain" for MDF and similar sheets.
 - **Guillotine cuts only.** Every cut goes all the way across the piece being cut, so the plan works on a table saw or track saw.
+- **Strip cutting or max yield.** By default it rips strips and puts same-width parts on shared strips, then crosscuts, which is how most woodworkers break down sheets. It also shows the tightest "max yield" layout next to it, so you can pick per job.
+- **Fewest saw setups.** Cuts are ordered so you rip everything at one fence setting, then move the fence, and do the same with crosscut stops. It batches across sheets and never asks for a cut before its piece exists. Steps are grouped as "Setup 1: rip fence at 5"…".
+- **Optional breakdown step.** If you start with a track saw or circular saw, set its longest cut (48", 96" or custom). The first cuts on each full sheet stay within that length, and everything after is planned for the table saw.
 - **Multiple sheet types.** Set up several stocks (e.g. 3/4" plywood, 1/4" back panel), each with its own size, grain and sheet limit, then pick a sheet type for each part.
 - **Choose the number of sheets for each job.** Use "as many as needed", or limit it to N sheets and see which parts don't fit.
 - **Paste a list.** Add many parts at once as `name, length, width, qty[, r]`.
 - **Cut list.** One button produces a printable report with materials, a parts table, sheet drawings, parts and offcuts per sheet, and checkbox cut steps. An optional job name becomes its title.
 - **Print** a shop-friendly copy of the plan.
-- **`?` button** for notes (ideas, bugs). Notes are saved locally to `logs/feedback.jsonl`.
+- **`?` button** for notes (ideas, bugs, questions). It opens a pre-filled issue in the project's private feedback inbox on GitHub. When the local server is running, a copy is also saved to `logs/feedback.jsonl`.
 
 ## Download and run
 
@@ -32,7 +35,7 @@ Give it your sheet size and a list of parts, and it shows:
 
 Unzip it, then choose either way to run it:
 
-**Quick start (no setup).** Open the `public` folder and double-click `index.html`. The whole planner works in your browser, and your parts are remembered between visits. The `?` notes button and usage logging are turned off in this mode.
+**Quick start (no setup).** Open the `public` folder and double-click `index.html`. The whole planner works in your browser, your parts are remembered between visits, and the `?` button still works. Only usage logging is turned off in this mode.
 
 **With the local server.** This also saves your `?` notes and usage history.
 - **Mac:** double-click `start.command`. The first time, macOS may block it. If so, right-click it, choose **Open**, then click **Open** again.
