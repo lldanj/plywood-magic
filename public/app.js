@@ -1,11 +1,11 @@
-/* Plywood Cut Planner — UI, persistence, logging. */
+/* Plywood Magic — UI, persistence, logging. */
 (function () {
   const $ = (id) => document.getElementById(id);
   const STORE_KEY = 'plywood.state.v1';
   const QUEUE_KEY = 'plywood.pending.v1';
   const SESSION = Math.random().toString(36).slice(2, 10);
   const startedAt = Date.now();
-  const APP_VERSION = '1.1.0';
+  const APP_VERSION = '1.2.0';
   const FEEDBACK_REPO = 'lldanj/plywood-magic-feedback';
 
   /* ---------- logging ---------- */
@@ -645,6 +645,190 @@
   $('modal').addEventListener('click', (e) => { if (e.target.id === 'modal') $('modal').hidden = true; });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('modal').hidden = true; });
 
+  /* ---------- updates ---------- */
+  const REPO = 'lldanj/plywood-magic';
+  const UPD_KEY = 'plywood.update.v1';
+  const DOWNLOAD_URL = `https://github.com/${REPO}/releases/latest/download/plywood-magic.zip`;
+  const verNum = (v) => String(v || '').replace(/^v/, '').split('.').map((n) => parseInt(n, 10) || 0);
+  function cmpVer(a, b) {
+    const pa = verNum(a), pb = verNum(b);
+    for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+    return 0;
+  }
+  function updState() { try { return JSON.parse(localStorage.getItem(UPD_KEY) || '{}'); } catch (e) { return {}; } }
+  function saveUpd(st) { localStorage.setItem(UPD_KEY, JSON.stringify(st)); }
+
+  function showBanner(kind, html, opts) {
+    opts = opts || {};
+    const b = $('updBanner');
+    b.className = 'upd-banner ' + kind;
+    $('updText').innerHTML = html;
+    $('updNotes').hidden = !opts.notes;
+    if (opts.notes) $('updNotes').href = opts.notes;
+    $('updBtn').hidden = !opts.update;
+    $('updBtn').disabled = false;
+    $('updLater').hidden = !opts.later;
+    $('updClose').hidden = !!opts.later || kind === 'working';
+    b.hidden = false;
+  }
+  function hideBanner() { $('updBanner').hidden = true; }
+
+  async function fetchLatest() {
+    const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } });
+    if (!r.ok) throw new Error('GitHub answered ' + r.status);
+    const j = await r.json();
+    return { tag: j.tag_name, url: j.html_url, name: j.name || j.tag_name };
+  }
+
+  let latest = null;
+  async function checkForUpdate(manual) {
+    const st = updState();
+    try {
+      if (!manual && st.checked && Date.now() - st.checked < 6 * 3600e3 && st.latest) latest = st.latest;
+      else {
+        latest = await fetchLatest();
+        st.checked = Date.now(); st.latest = latest; saveUpd(st);
+      }
+    } catch (e) {
+      if (manual) showBanner('error', `Couldn't check for updates (${esc(e.message)}). Are you online?`);
+      return;
+    }
+    if (cmpVer(latest.tag, APP_VERSION) > 0) {
+      if (!manual && st.snoozeTag === latest.tag && Date.now() < (st.snoozeUntil || 0)) return;
+      showBanner('avail', `<b>A new version of Plywood Magic is available:</b> ${esc(latest.tag.replace(/^v/, ''))} (you have ${APP_VERSION}).`,
+        { notes: latest.url, update: true, later: true });
+      if (!manual) logEvent('update_available', { from: APP_VERSION, to: latest.tag });
+    } else if (manual) {
+      showBanner('ok', `You have the latest version (${APP_VERSION}).`);
+    }
+  }
+
+  /* release files, straight from GitHub (both endpoints allow cross-origin reads) */
+  async function releaseTree(tag) {
+    const r = await fetch(`https://api.github.com/repos/${REPO}/git/trees/${encodeURIComponent(tag)}?recursive=1`);
+    if (!r.ok) throw new Error(`couldn't list files for ${tag} (${r.status})`);
+    const j = await r.json();
+    return j.tree.filter((e) => e.type === 'blob' && !/^(logs|docs)\//.test(e.path) && !e.path.split('/').includes('..')).map((e) => e.path);
+  }
+  async function fetchRelease(tag) {
+    const paths = await releaseTree(tag);
+    return Promise.all(paths.map(async (p) => {
+      const r = await fetch(`https://raw.githubusercontent.com/${REPO}/${encodeURIComponent(tag)}/${p.split('/').map(encodeURIComponent).join('/')}`);
+      if (!r.ok) throw new Error(`couldn't download ${p} (${r.status})`);
+      return { path: p, bytes: new Uint8Array(await r.arrayBuffer()) };
+    }));
+  }
+
+  /* remember the chosen folder between updates */
+  function idb() {
+    return new Promise((res, rej) => {
+      const r = indexedDB.open('plywood-magic', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('kv');
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    });
+  }
+  async function idbGet(k) { try { const db = await idb(); return await new Promise((res) => { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(null); }); } catch (e) { return null; } }
+  async function idbSet(k, v) { try { const db = await idb(); await new Promise((res) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = res; t.onerror = res; }); } catch (e) { /* ignore */ } }
+  async function hasEntry(dir, name) {
+    try { await dir.getDirectoryHandle(name); return true; } catch (e) { /* not a folder */ }
+    try { await dir.getFileHandle(name); return true; } catch (e) { return false; }
+  }
+  async function dirFor(root, path, create) {
+    const segs = path.split('/'); const name = segs.pop();
+    let d = root;
+    for (const s of segs) d = await d.getDirectoryHandle(s, { create });
+    return { d, name };
+  }
+  const sameBytes = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+  async function updateFolder(tag) {
+    let dir = await idbGet('dir');
+    if (dir && (await dir.requestPermission({ mode: 'readwrite' })) !== 'granted') dir = null;
+    if (!dir) {
+      showBanner('working', 'Choose your <b>Plywood Magic folder</b>: the one that contains the <code>public</code> folder. Then click <b>Select</b> and allow editing.');
+      dir = await window.showDirectoryPicker({ id: 'plywood-magic', mode: 'readwrite' });
+    }
+    if (!(await hasEntry(dir, 'public')) || !(await hasEntry(dir, 'server.py'))) {
+      await idbSet('dir', null);
+      throw new Error(`"${dir.name}" isn't the Plywood Magic folder. Pick the folder that contains the "public" folder and server.py.`);
+    }
+    if (await hasEntry(dir, '.git')) throw new Error('This is a development copy (it has a .git folder). Update it with git pull instead.');
+    await idbSet('dir', dir);
+    showBanner('working', `Downloading ${esc(tag)}…`);
+    const files = await fetchRelease(tag);
+    let changed = 0;
+    for (const f of files) {
+      const { d, name } = await dirFor(dir, f.path, true);
+      const fh = await d.getFileHandle(name, { create: true });
+      const cur = new Uint8Array(await (await fh.getFile()).arrayBuffer());
+      if (sameBytes(cur, f.bytes)) continue; // unchanged files keep their permissions (e.g. start.command)
+      const w = await fh.createWritable(); await w.write(f.bytes); await w.close();
+      changed++;
+    }
+    let oldPaths = [];
+    try { oldPaths = await releaseTree('v' + APP_VERSION); } catch (e) { /* old tag unknown: keep old files */ }
+    const keep = new Set(files.map((f) => f.path));
+    for (const p of oldPaths) {
+      if (keep.has(p)) continue;
+      try { const { d, name } = await dirFor(dir, p, false); await d.removeEntry(name); } catch (e) { /* already gone */ }
+    }
+    return changed;
+  }
+
+  async function updateViaServer(tag) {
+    showBanner('working', `Downloading ${esc(tag)}…`);
+    const r = await fetch('/api/update', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tag, from: APP_VERSION }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) throw new Error(j.error || 'the server could not update (' + r.status + ')');
+    showBanner('working', 'Updated. Restarting the app…');
+    await new Promise((res) => setTimeout(res, 1200));
+    for (let i = 0; i < 20; i++) {
+      try { if ((await fetch('/api/health', { cache: 'no-store' })).ok) break; } catch (e) { /* restarting */ }
+      await new Promise((res) => setTimeout(res, 500));
+    }
+  }
+
+  async function doUpdate() {
+    if (!latest) return;
+    const tag = latest.tag;
+    $('updBtn').disabled = true;
+    logEvent('update_start', { from: APP_VERSION, to: tag, mode: NO_SERVER ? 'file' : 'server' });
+    try {
+      if (!NO_SERVER) await updateViaServer(tag);
+      else if (window.showDirectoryPicker) await updateFolder(tag);
+      else {
+        window.open(DOWNLOAD_URL, '_blank', 'noopener');
+        showBanner('manual', `Your browser can't update the files itself, so the new version is downloading as a zip. Unzip it and use it in place of your old Plywood Magic folder (copy your <code>logs</code> folder across if you have one). Your saved parts stay in the browser.`);
+        return;
+      }
+      const st = updState(); st.justUpdated = tag; saveUpd(st);
+      showBanner('working', 'Updated. Reloading…');
+      location.reload();
+    } catch (e) {
+      if (e && e.name === 'AbortError') { showBanner('avail', 'Update cancelled.', { notes: latest.url, update: true, later: true }); return; }
+      logEvent('update_failed', { to: tag, msg: String(e && e.message || e) });
+      showBanner('error', `Update failed: ${esc(e.message || String(e))}<br>You can also <a href="${DOWNLOAD_URL}" target="_blank" rel="noopener">download it</a> and replace the folder yourself.`);
+    }
+  }
+
+  function initUpdates() {
+    $('verBtn').textContent = 'v' + APP_VERSION;
+    $('verBtn').onclick = () => checkForUpdate(true);
+    $('updBtn').onclick = doUpdate;
+    $('updClose').onclick = hideBanner;
+    $('updLater').onclick = () => {
+      const st = updState(); st.snoozeTag = latest && latest.tag; st.snoozeUntil = Date.now() + 3 * 86400e3; saveUpd(st);
+      hideBanner();
+    };
+    const st = updState();
+    if (st.justUpdated) {
+      const ok = cmpVer(APP_VERSION, st.justUpdated) >= 0;
+      delete st.justUpdated; saveUpd(st);
+      if (ok) { showBanner('ok', `Plywood Magic is updated to ${APP_VERSION}.`); logEvent('update_done', { to: APP_VERSION }); return; }
+    }
+    checkForUpdate(false);
+  }
+
   $('addStock').onclick = addStock;
   bindSettings();
   renderStocks();
@@ -652,6 +836,7 @@
   run();
   flushQueue();
   logEvent('open', { parts: state.parts.length, w: innerWidth, h: innerHeight });
+  initUpdates();
 
   $('fbIssuesLink').href = `https://github.com/${FEEDBACK_REPO}/issues`;
   window.__ply = { parseLen, fmt }; // for quick console checks

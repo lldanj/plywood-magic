@@ -27,6 +27,7 @@ Give it your sheet size and a list of parts, and it shows:
 - **Paste a list.** Add many parts at once as `name, length, width, qty[, r]`.
 - **Cut list.** One button produces a printable report with materials, a parts table, sheet drawings, parts and offcuts per sheet, and checkbox cut steps. An optional job name becomes its title.
 - **Print** a shop-friendly copy of the plan.
+- **Update notice.** When a new version is published on GitHub, a banner appears at the top of the app. Click **Update now** to install it. With the server running, the app updates itself and restarts. When the app is opened as a file in Chrome or Edge, you choose your Plywood Magic folder once and the app updates the files there; other browsers download the zip for you to unzip. Click the version number at the top right to check at any time. Your saved parts and `logs` folder are never touched.
 - **`?` button** for notes (ideas, bugs, questions). It opens a pre-filled issue in the project's private feedback inbox on GitHub. When the local server is running, a copy is also saved to `logs/feedback.jsonl`.
 
 ## Download and run

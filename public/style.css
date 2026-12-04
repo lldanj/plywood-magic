@@ -175,3 +175,13 @@ table.rep .bad, .report .bad { color: #a33; font-weight: 600; }
   .rep-seq { break-before: page; }
   body.report-mode .sequence > summary { display: block; }
 }
+
+/* update banner */
+.top-actions .ver { font-size: 12px; padding: 4px 8px; color: var(--muted); border-color: var(--line); }
+.upd-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 24px; border-bottom: 1px solid var(--line); background: #eef5ff; }
+.upd-banner[hidden] { display: none; }
+.upd-banner #updText { flex: 1 1 320px; }
+.upd-banner.avail { background: #e9f6ec; border-bottom-color: #9cd3a8; }
+.upd-banner.error { background: var(--warn); border-bottom-color: var(--warn-line); }
+.upd-banner.ok { background: #e9f6ec; }
+@media print { .upd-banner { display: none !important; } }

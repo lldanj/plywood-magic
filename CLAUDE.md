@@ -10,3 +10,5 @@ A personal tool for one user. It is a browser app served by `server.py`, using o
 - `logs/usage.jsonl` holds usage events: open, optimize (inputs and result stats for both layouts), layout_choice, print, cut_list_open, bulk_add, feedback_open, feedback_github, js_error, session_end. Use it to spot errors, slow runs, low yields and features nobody uses.
 - `logs/` is gitignored and must never be committed. The repo is public, so keep personal info out of it.
 - Record which feedback items have been handled in `logs/feedback-resolved.md`, citing each item by its `ts`.
+
+- **Releasing:** set `APP_VERSION` in `public/app.js` to the new version *before* tagging; the tag must be `v` + that version (e.g. `v1.2.0`). The in-app updater compares the two, downloads the tagged files from GitHub, and deletes files that were in the user's old tag but not the new one. Build the zip with `git archive --prefix=plywood-magic/` and attach it as `plywood-magic.zip`.

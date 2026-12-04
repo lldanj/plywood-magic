@@ -8,12 +8,20 @@
 </head>
 <body>
 <header class="topbar">
-  <h1>Plywood Cut Planner</h1>
+  <h1>Plywood Magic</h1>
   <div class="top-actions">
+    <button id="verBtn" class="ghost ver" title="Check for a new version"></button>
     <button id="cutListBtn">Cut list</button>
     <button id="printBtn" class="ghost">Print</button>
   </div>
 </header>
+<div id="updBanner" class="upd-banner" hidden>
+  <span id="updText"></span>
+  <a id="updNotes" target="_blank" rel="noopener">What's new</a>
+  <button id="updBtn">Update now</button>
+  <button id="updLater" class="ghost">Later</button>
+  <button id="updClose" class="ghost" title="Close">×</button>
+</div>
 
 <main class="layout">
   <section class="panel inputs">
