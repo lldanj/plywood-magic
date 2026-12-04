@@ -1,11 +1,11 @@
-/* Plywood Magic — UI, persistence, logging. */
+/* Plywood Magic: UI, persistence, logging. */
 (function () {
   const $ = (id) => document.getElementById(id);
   const STORE_KEY = 'plywood.state.v1';
   const QUEUE_KEY = 'plywood.pending.v1';
   const SESSION = Math.random().toString(36).slice(2, 10);
   const startedAt = Date.now();
-  const APP_VERSION = '1.2.0';
+  const APP_VERSION = '1.2.1';
   const FEEDBACK_REPO = 'lldanj/plywood-magic-feedback';
 
   /* ---------- logging ---------- */
