@@ -69,6 +69,9 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(200, {"ok": True})
         if self.path == "/api/feedback":
             return self._json(200, read_lines("feedback.jsonl"))
+        page, _, query = self.path.partition("?")
+        if page in ("/", "/index.html"):
+            self.path = "/Plywood-magic.html" + ("?" + query if query else "")
         return super().do_GET()
 
     def do_POST(self):

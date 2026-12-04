@@ -35,7 +35,7 @@ Give it your sheet size and a list of parts, and it shows:
 
 Unzip it, then choose either way to run it:
 
-**Quick start (no setup).** Open the `public` folder and double-click `index.html`. The whole planner works in your browser, your parts are remembered between visits, and the `?` button still works. Only usage logging is turned off in this mode.
+**Quick start (no setup).** Open the `public` folder and double-click `Plywood-magic.html`. The whole planner works in your browser, your parts are remembered between visits, and the `?` button still works. Only usage logging is turned off in this mode.
 
 **With the local server.** This also saves your `?` notes and usage history.
 - **Mac:** double-click `start.command`. The first time, macOS may block it. If so, right-click it, choose **Open**, then click **Open** again.
