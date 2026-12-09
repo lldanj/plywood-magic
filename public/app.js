@@ -5,7 +5,7 @@
   const QUEUE_KEY = 'plywood.pending.v1';
   const SESSION = Math.random().toString(36).slice(2, 10);
   const startedAt = Date.now();
-  const APP_VERSION = '1.2.1';
+  const APP_VERSION = '1.2.2';
   const FEEDBACK_REPO = 'lldanj/plywood-magic-feedback';
 
   /* ---------- logging ---------- */
@@ -684,7 +684,7 @@
   async function checkForUpdate(manual) {
     const st = updState();
     try {
-      if (!manual && st.checked && Date.now() - st.checked < 6 * 3600e3 && st.latest) latest = st.latest;
+      if (!manual && st.checked && Date.now() - st.checked < 3600e3 && st.latest) latest = st.latest;
       else {
         latest = await fetchLatest();
         st.checked = Date.now(); st.latest = latest; saveUpd(st);
