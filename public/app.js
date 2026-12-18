@@ -905,7 +905,7 @@
   function saveJob(quiet) {
     let name = (state.jobName || '').trim();
     if (!name) {
-      if (quiet && !hasParts()) return null;
+      if (quiet && (!hasParts() || JSON.stringify(state.parts) === JSON.stringify(defaults.parts))) return null; // nothing worth keeping
       if (!quiet) { jobStatus('Give the job a name first.'); $('jobName').focus(); return null; }
       name = 'Untitled ' + new Date().toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
       state.jobName = name; $('jobName').value = name;
@@ -915,7 +915,8 @@
     storeJobs(jobs);
     save();
     refreshJobList();
-    if (!quiet) { jobStatus(`Saved "${name}".`); logEvent('job_save', { parts: state.parts.length }); }
+    if (!quiet) { jobStatus(`Saved "${name}".`); logEvent('job_save', { parts: state.parts.length, folder: !!jobsDir }); }
+    writeJobFile(name, jobs[name], !quiet);
     return name;
   }
   function applyJob(job) {
@@ -930,7 +931,8 @@
     changed();
     refreshJobList();
   }
-  function openJob(name) {
+  async function openJob(name) {
+    await syncJobsFolder(true);
     const jobs = loadJobs();
     if (!jobs[name]) return;
     if ((state.jobName || '').trim() !== name) saveJob(true); // keep what was on screen
@@ -955,6 +957,7 @@
     delete jobs[name];
     storeJobs(jobs);
     deleteArmed = null;
+    removeJobFile(name);
     refreshJobList();
     jobStatus(`Removed "${name}" from the saved list. It's still on screen until you start a new job.`);
     logEvent('job_delete', {});
@@ -992,6 +995,86 @@
   $('jobExport').onclick = (e) => { e.preventDefault(); exportJob(); };
   $('jobImport').onclick = (e) => { e.preventDefault(); $('jobFile').value = ''; $('jobFile').click(); };
   $('jobFile').onchange = (e) => { if (e.target.files[0]) importJob(e.target.files[0]); };
+  $('jobSelect').onfocus = () => syncJobsFolder(false);
+
+  /* jobs folder: each saved job is also a file, <name>.plywood.json, in a folder you choose.
+     The browser copy stays as a cache, so the list still works if the folder isn't reachable. */
+  let jobsDir = null;
+  const jobFileName = (name) => name.replace(/[\\/:*?"<>|]+/g, '-').trim() + '.plywood.json';
+  function showFolder() {
+    const a = $('jobFolder');
+    if (!window.showDirectoryPicker) { a.hidden = true; a.previousSibling.textContent = ' '; return; }
+    a.textContent = jobsDir ? `Folder: ${jobsDir.name}` : (jobsDirSaved ? 'Reconnect jobs folder' : 'Jobs folder…');
+    a.title = jobsDir ? 'Jobs are saved as files in this folder. Click to choose a different one.' : 'Choose a folder to save jobs in as files';
+  }
+  let jobsDirSaved = null;
+  async function jobsFolderReady(ask) {
+    if (!window.showDirectoryPicker) return null;
+    if (jobsDir) return jobsDir;
+    if (!jobsDirSaved) return null;
+    let p = await jobsDirSaved.queryPermission({ mode: 'readwrite' });
+    if (p !== 'granted' && ask) { try { p = await jobsDirSaved.requestPermission({ mode: 'readwrite' }); } catch (e) { /* needs a click */ } }
+    if (p === 'granted') { jobsDir = jobsDirSaved; showFolder(); }
+    return jobsDir;
+  }
+  async function writeJobFile(name, rec, ask) {
+    const dir = await jobsFolderReady(ask);
+    if (!dir) return;
+    try {
+      const fh = await dir.getFileHandle(jobFileName(name), { create: true });
+      const w = await fh.createWritable();
+      await w.write(JSON.stringify({ app: 'plywood-magic', version: APP_VERSION, savedAt: rec.savedAt, job: rec.job }, null, 2));
+      await w.close();
+    } catch (e) { jobStatus(`Couldn't write to the jobs folder (${e.name}). The job is still saved in the browser.`); }
+  }
+  async function removeJobFile(name) {
+    const dir = await jobsFolderReady(true);
+    if (dir) { try { await dir.removeEntry(jobFileName(name)); } catch (e) { /* already gone */ } }
+  }
+  // Two-way sync: newer copy wins. Files added in the folder (e.g. from the other version of the app) show up here.
+  async function syncJobsFolder(ask) {
+    const dir = await jobsFolderReady(ask);
+    if (!dir) return;
+    const jobs = loadJobs(); const seen = new Set(); let changedLocal = false;
+    try {
+      for await (const [fname, h] of dir.entries()) {
+        if (h.kind !== 'file' || !fname.endsWith('.plywood.json')) continue;
+        try {
+          const data = JSON.parse(await (await h.getFile()).text());
+          const job = data.job || data;
+          const name = (job.jobName || fname.replace(/\.plywood\.json$/, '')).trim();
+          const savedAt = data.savedAt || new Date((await h.getFile()).lastModified).toISOString();
+          seen.add(name);
+          if (!jobs[name] || (jobs[name].savedAt || '') < savedAt) { jobs[name] = { savedAt, job }; changedLocal = true; }
+        } catch (e) { /* not a job file */ }
+      }
+    } catch (e) { return; }
+    if (changedLocal) storeJobs(jobs);
+    for (const name of Object.keys(jobs)) if (!seen.has(name)) await writeJobFile(name, jobs[name], false);
+    refreshJobList();
+  }
+  async function chooseJobsFolder() {
+    try {
+      const dir = await window.showDirectoryPicker({ id: 'plywood-jobs', mode: 'readwrite', startIn: jobsDirSaved || 'documents' });
+      jobsDirSaved = dir; jobsDir = dir;
+      await idbSet('jobsDir', dir);
+      showFolder();
+      await syncJobsFolder(false);
+      jobStatus(`Jobs are now saved in "${dir.name}".`);
+      logEvent('jobs_folder', {});
+    } catch (e) { if (e.name !== 'AbortError') jobStatus(`Couldn't use that folder (${e.name}).`); }
+  }
+  // Clicking the link when the folder needs re-approval reconnects instead of asking for a new folder.
+  $('jobFolder').onclick = async (e) => {
+    e.preventDefault();
+    if (!jobsDir && jobsDirSaved && (await jobsFolderReady(true))) { await syncJobsFolder(false); jobStatus(`Reconnected to "${jobsDir.name}".`); return; }
+    chooseJobsFolder();
+  };
+  (async () => {
+    if (window.showDirectoryPicker) jobsDirSaved = await idbGet('jobsDir');
+    showFolder();
+    await syncJobsFolder(false);
+  })();
   refreshJobList();
 
   $('addStock').onclick = addStock;
