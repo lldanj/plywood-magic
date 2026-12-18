@@ -34,7 +34,7 @@
     </div>
     <div class="breakdown">
       <label class="check"><input type="checkbox" id="bdOn"> Break down sheets first with a track / circular saw</label>
-      <div id="bdOpts" class="bd-opts" title="Breakdown cuts stay within this length; the rest is planned for the table saw. Unchecked: everything, including full-sheet rips, is planned for the table saw.">
+      <div id="bdOpts" class="bd-opts" title="Track-saw cuts stay within the longest cut. Pieces wider than the table-saw limit are cut with the track saw; everything else on the table saw. The plan uses as few track-saw cuts as it can. Unchecked: everything is planned for the table saw.">
         <label>Longest cut it can make
           <select id="bdMax">
             <option value="48">48"</option>
@@ -42,6 +42,9 @@
             <option value="custom">Other…</option>
           </select>
           <input id="bdCustom" class="len" placeholder="e.g. 62" hidden>
+        </label>
+        <label title="The widest piece you can push through the table saw (its size at right angles to the blade). Wider pieces are cut with the track saw first.">Table saw: widest piece
+          <input id="tsMax" class="len" placeholder="36">
         </label>
       </div>
     </div>

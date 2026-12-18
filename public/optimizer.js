@@ -5,9 +5,9 @@
  * Modes:
  *   'strip' - rip strips first, put same-width parts on shared strips, then crosscut (fewer saw setups)
  *   'yield' - any guillotine layout that packs tightest
- * Breakdown (optional): the first cuts on a full sheet are made with a track/circular saw whose
- * longest cut is bdMax. Those cuts never exceed bdMax. Once a piece is no longer than half the sheet's
- * long side, it goes to the table saw.
+ * Breakdown (optional): cuts are made on the table saw when the piece is no wider than tsMax across
+ * the table (its size at right angles to the cut). Wider pieces are cut with a track/circular saw,
+ * whose cuts can be no longer than bdMax. Layouts with fewer track-saw cuts win.
  * After packing, cuts are sequenced to minimise saw setup changes (fence / stop-block settings).
  */
 (function (global) {
@@ -60,16 +60,27 @@
     }
   }
 
-  /* With breakdown on, a full-width sheet piece may only be cut with cuts no longer than bdMax.
-   * Returns null (no constraint) or the list of allowed first-cut directions. */
+  /* Which saw makes a cut on a w x h piece: 'ts' (table saw), 'bd' (track saw) or null (neither can).
+   * H cuts run along x (length = w, piece width across the table = h); V cuts the other way. */
+  function sawFor(o, w, h, ctx) {
+    if (!ctx.bd) return 'ts';
+    const len = o === 'H' ? w : h, across = o === 'H' ? h : w;
+    if (across <= ctx.tsMax + EPS) return 'ts';
+    if (len <= ctx.bdMax + EPS) return 'bd';
+    return null;
+  }
+  /* Directions in which a part can be cut out of free rectangle fr, with how many track cuts each. */
   function allowedDirs(fr, pw, ph, ctx) {
-    if (!ctx.bd || fr.kind !== 'sheet') return null;
-    const M = ctx.bdMax + EPS;
-    const needV = fr.w - pw > EPS, needH = fr.h - ph > EPS;
-    const dirs = [];
-    if (needV ? fr.h <= M : (!needH || fr.w <= M)) dirs.push('V');
-    if (needH ? fr.w <= M : (!needV || fr.h <= M)) dirs.push('H');
-    return dirs;
+    if (!ctx.bd) return null;
+    const out = [];
+    const tryDir = (d, cuts) => {
+      let bd = 0;
+      for (const c of cuts) { const sw = sawFor(c[0], c[1], c[2], ctx); if (!sw) return; if (sw === 'bd') bd++; }
+      out.push({ d, bd });
+    };
+    tryDir('H', [fr.h - ph > EPS && ['H', fr.w, fr.h], fr.w - pw > EPS && ['V', fr.w, ph]].filter(Boolean));
+    tryDir('V', [fr.w - pw > EPS && ['V', fr.w, fr.h], fr.h - ph > EPS && ['H', pw, fr.h]].filter(Boolean));
+    return out;
   }
 
   function place(sheet, fr, item, pw, ph, rotated, dir, ctx) {
@@ -78,14 +89,7 @@
     const { x, y, w, h } = fr;
     const part = { name: item.name, pi: item.pi, l: item.l, w: item.w, x, y, pw, ph, rotated };
     const addFree = (n) => { if (n.w > EPS && n.h > EPS) sheet.free.push(n); };
-    /* A leftover stays on the breakdown saw only while it is too big to handle on the table saw:
-     * once neither side is longer than half the sheet's long side (48" on a 4x8), it goes to the table saw. */
-    const restKind = (parentKind, rw, rh) => (parentKind === 'sheet' && Math.max(rw, rh) > ctx.tsReady + EPS ? 'sheet' : '');
-    const mark = (node) => {
-      const len = node.cut.o === 'H' ? node.cut.b - node.cut.a : node.cut.b - node.cut.a;
-      node.cut.len = len;
-      node.cut.bd = !!(ctx.bd && node.kind === 'sheet' && len <= ctx.bdMax + EPS);
-    };
+    const mark = (node) => markCut(node, ctx);
     if (dir === 'H') {
       let top = fr;
       if (h - ph > EPS) {
@@ -102,7 +106,7 @@
         const pn = mk(x, y, pw, ph); pn.part = part;
         top.children = [pn];
         const rw = w - pw - k;
-        if (rw > EPS) { const r = mk(x + pw + k, y, rw, ph, restKind(top.kind, rw, ph)); top.children.push(r); addFree(r); }
+        if (rw > EPS) { const r = mk(x + pw + k, y, rw, ph, top.kind); top.children.push(r); addFree(r); }
       } else top.part = part;
     } else {
       let left = fr;
@@ -112,7 +116,7 @@
         left = mk(x, y, pw, h);
         fr.children = [left];
         const rw = w - pw - k;
-        if (rw > EPS) { const r = mk(x + pw + k, y, rw, h, restKind(fr.kind, rw, h)); fr.children.push(r); addFree(r); }
+        if (rw > EPS) { const r = mk(x + pw + k, y, rw, h, fr.kind); fr.children.push(r); addFree(r); }
       }
       if (h - ph > EPS) {
         left.cut = { o: 'H', pos: y + ph, a: x, b: x + pw, pieceW: pw, pieceH: h, off: ph };
@@ -127,12 +131,61 @@
 
   const keyOf = (c) => (c.bd ? 'B' : (c.o === 'H' ? 'R' : 'X') + '|' + Math.round(c.off * 1024));
 
+  function markCut(node, ctx) {
+    node.cut.len = node.cut.o === 'H' ? node.w : node.h;
+    node.cut.bd = sawFor(node.cut.o, node.w, node.h, ctx) === 'bd';
+  }
+  /* Breakdown plan for a new sheet: track-saw it into columns `cw` wide, then cut each column into
+   * panels no taller than the table saw takes (first panel `ph` tall). Parts then go into the panels. */
+  function buildPattern(s, ctx) {
+    const { cw, ph } = ctx.pattern, k = ctx.kerf;
+    const cols = [], chain = [], panels = [];
+    let node = s.root;
+    while (node.w > cw + k + EPS) {
+      node.cut = { o: 'V', pos: node.x + cw, a: node.y, b: node.y + node.h, pieceW: node.w, pieceH: node.h, off: cw };
+      markCut(node, ctx);
+      const col = mk(node.x, node.y, cw, node.h);
+      const right = mk(node.x + cw + k, node.y, node.w - cw - k, node.h);
+      node.children = [col, right];
+      chain.push(node); cols.push(col);
+      node = right;
+    }
+    cols.push(node);
+    for (const col of cols) {
+      let n = col;
+      while (n.h > ctx.tsMax + EPS && n.h - ph - k > EPS) {
+        n.cut = { o: 'H', pos: n.y + ph, a: n.x, b: n.x + n.w, pieceW: n.w, pieceH: n.h, off: ph };
+        markCut(n, ctx);
+        const top = mk(n.x, n.y, n.w, ph), bot = mk(n.x, n.y + ph + k, n.w, n.h - ph - k);
+        n.children = [top, bot];
+        panels.push(top);
+        n = bot;
+      }
+      panels.push(n);
+    }
+    s.free = panels; s.cols = cols; s.chain = chain;
+  }
+  const hasPart = (n) => !!(n.part || (n.children || []).some(hasPart));
+  // Columns past the last one used are left as one leftover piece: no need to cut them up.
+  function prunePattern(s) {
+    if (!s.cols) return;
+    let last = -1;
+    s.cols.forEach((c, i) => { if (hasPart(c)) last = i; });
+    if (last < 0 || last >= s.cols.length - 1) return;
+    const parent = s.chain[last];
+    const old = parent.children[1];
+    const left = mk(old.x, old.y, old.w, old.h);
+    parent.children[1] = left;
+    s.free = s.free.filter((f) => f.x < old.x - EPS).concat([left]);
+  }
+
   function packOnce(items, ctx, fit, split, rng) {
     const sheets = [];
     const unplaced = [];
     const newSheet = () => {
       const root = mk(ctx.trim, ctx.trim, ctx.uw, ctx.uh, 'sheet');
       const s = { root, free: [root] };
+      if (ctx.pattern) buildPattern(s, ctx);
       sheets.push(s);
       return s;
     };
@@ -143,7 +196,7 @@
           if (pw <= fr.w + EPS && ph <= fr.h + EPS) {
             const dirs = allowedDirs(fr, pw, ph, ctx);
             if (dirs && !dirs.length) return;
-            const s = si * 1e9 + fitScore(fit, fr, pw, ph);
+            const s = si * 1e9 + (dirs ? Math.min(...dirs.map((d) => d.bd)) * 1e7 : 0) + fitScore(fit, fr, pw, ph);
             if (!best || s < best.s) best = { s, sh, fr, pw, ph, rotated, dirs };
           }
         };
@@ -153,27 +206,32 @@
       sheets.forEach((sh, si) => sh.free.forEach((fr) => consider(si, sh, fr)));
       if (!best && it.fitsEmpty && sheets.length < ctx.maxSheets) {
         const sh = newSheet();
-        consider(sheets.length - 1, sh, sh.root);
+        sh.free.forEach((fr) => consider(sheets.length - 1, sh, fr));
         if (!best) sheets.pop(); // breakdown limits can make a part unplaceable
       }
       if (!best) { unplaced.push(it); continue; }
       let dir = chooseSplit(split, best.fr, best.pw, best.ph, rng);
-      if (best.dirs && !best.dirs.includes(dir)) dir = best.dirs[0];
+      if (best.dirs) {
+        const minBd = Math.min(...best.dirs.map((d) => d.bd));
+        const ok = best.dirs.filter((d) => d.bd === minBd).map((d) => d.d);
+        if (!ok.includes(dir)) dir = ok[0];
+      }
       place(best.sh, best.fr, it, best.pw, best.ph, best.rotated, dir, ctx);
     }
-    let unplacedArea = 0, sumSq = 0, cuts = 0;
+    sheets.forEach(prunePattern);
+    let unplacedArea = 0, sumSq = 0, cuts = 0, bdCuts = 0;
     const keys = new Set();
     unplaced.forEach((u) => (unplacedArea += u.l * u.w));
     const walk = (n) => {
-      if (n.cut) { cuts++; if (!n.cut.bd) keys.add(keyOf(n.cut)); }
+      if (n.cut) { cuts++; if (n.cut.bd) bdCuts++; else keys.add(keyOf(n.cut)); }
       (n.children || []).forEach(walk);
     };
     sheets.forEach((s) => { s.free.forEach((f) => (sumSq += (f.w * f.h) ** 2)); walk(s.root); });
     const setups = keys.size;
     const score = ctx.mode === 'strip'
-      ? [unplacedArea, sheets.length, setups, cuts, -sumSq]
-      : [unplacedArea, sheets.length, -sumSq, setups, cuts];
-    return { sheets, unplaced, score, fit, split };
+      ? [unplacedArea, sheets.length, bdCuts, setups, cuts, -sumSq]
+      : [unplacedArea, sheets.length, bdCuts, -sumSq, setups, cuts];
+    return { sheets, unplaced, score, fit, split, pattern: ctx.pattern };
   }
 
   function cmpArr(a, b) {
@@ -216,52 +274,96 @@
     }
     (n.children || []).forEach((c) => shift(c, dx, dy));
   }
-  // order: { H: 'asc'|'desc'|null, V: same } — how to sort the pieces in rip (H) and crosscut (V) stacks
+  /* Lay pieces out as a stack along o inside the w x h rectangle at (x, y), with `tail` (leftover or
+   * other subtree) after them. When the stack is too wide for the table saw but the track saw can cut
+   * across it, cut it in two first (one track cut) so both halves fit the table saw. */
+  function buildStack(o, x, y, w, h, pieces, tail, ctx) {
+    const k = ctx.kerf, H = o === 'H';
+    const along = H ? h : w;
+    const place = (node, p) => { shift(node, H ? x - node.x : p - node.x, H ? p - node.y : y - node.y); return node; };
+    const start = H ? y : x;
+    if (!pieces.length) return tail ? place(tail, start) : null;
+    if (pieces.length === 1 && !tail && along - pieces[0].off <= EPS) return place(pieces[0].node, start);
+    const n = mk(x, y, w, h);
+    const cutAt = (off) => {
+      n.cut = { o, pos: start + off, a: H ? x : y, b: H ? x + w : y + h, pieceW: w, pieceH: h, off };
+      n.cut.len = H ? w : h;
+      n.cut.bd = sawFor(o, w, h, ctx) === 'bd';
+    };
+    const sub = (p0, size, ps, t) => buildStack(o, H ? x : p0, H ? p0 : y, H ? w : size, H ? size : h, ps, t, ctx);
+    if (sawFor(o, w, h, ctx) === 'bd' && pieces.length + (tail ? 1 : 0) >= 3) {
+      // biggest front group that the table saw can handle
+      let m = 0, S = 0;
+      for (let i = 0; i < pieces.length; i++) {
+        const nS = S + (i ? k : 0) + pieces[i].off;
+        if (nS > ctx.tsMax + EPS) break;
+        m = i + 1; S = nS;
+      }
+      if (m >= 2 && (m < pieces.length || tail)) {
+        cutAt(S);
+        const top = sub(start, S, pieces.slice(0, m), null);
+        const rest = along - S - k;
+        const bot = rest > EPS ? sub(start + S + k, rest, pieces.slice(m), tail) : null;
+        n.children = [top].concat(bot ? [bot] : []);
+        return n;
+      }
+    }
+    const p0 = pieces[0];
+    cutAt(p0.off);
+    const rest = along - p0.off - k;
+    const bot = rest > EPS ? sub(start + p0.off + k, rest, pieces.slice(1), tail) : null;
+    n.children = [place(p0.node, start)].concat(bot ? [bot] : []);
+    return n;
+  }
+  // order: { H: 'asc'|'desc'|null, V: same }: how to sort pieces in rip (H) and crosscut (V) stacks
   function reorderStacks(res, ctx, order) {
-    const k = ctx.kerf;
-    const visit = (n) => {
-      if (!n || !n.cut) { (n && n.children || []).forEach(visit); return; }
+    const rebuild = (n) => {
+      if (!n || !n.cut) { (n && n.children || []).forEach((c, i) => (n.children[i] = rebuild(c))); return n; }
       const o = n.cut.o;
       const chain = [];
       let cur = n;
-      while (cur && cur.cut && cur.cut.o === o && !cur.cut.bd && cur.children && cur.children.length) {
+      while (cur && cur.cut && cur.cut.o === o && cur.children && cur.children.length) {
         chain.push(cur);
         cur = cur.children.length > 1 ? cur.children[1] : null;
       }
-      const tail = chain.length ? (chain[chain.length - 1].children[1] || null) : null;
-      if (chain.length >= 2 && order[o]) {
-        const pieces = chain.map((c) => ({ node: c.children[0], off: c.cut.off }));
-        const dirn = order[o] === 'asc' ? 1 : -1;
-        pieces.sort((a, b) => dirn * (a.off - b.off));
-        const H = o === 'H';
-        let p = H ? n.y : n.x;
-        let rest = H ? n.h : n.w;
-        chain.forEach((c, i) => {
-          const pc = pieces[i];
-          if (H) { c.y = p; c.h = rest; } else { c.x = p; c.w = rest; }
-          shift(pc.node, H ? 0 : p - pc.node.x, H ? p - pc.node.y : 0);
-          Object.assign(c.cut, H
-            ? { pos: p + pc.off, pieceH: rest, off: pc.off }
-            : { pos: p + pc.off, pieceW: rest, off: pc.off });
-          c.children[0] = pc.node;
-          p += pc.off + k; rest -= pc.off + k;
-        });
-        if (tail) shift(tail, H ? 0 : p - tail.x, H ? p - tail.y : 0);
-      }
-      chain.forEach((c) => visit(c.children[0]));
-      if (chain.length) visit(tail); else (n.children || []).forEach(visit);
+      const tail = chain[chain.length - 1].children[1] || null;
+      if (chain.length < 2) { n.children = n.children.map(rebuild); return n; }
+      const pieces = chain.map((c) => ({ node: rebuild(c.children[0]), off: c.cut.off }));
+      const t = tail ? rebuild(tail) : null;
+      if (order[o]) { const dirn = order[o] === 'asc' ? 1 : -1; pieces.sort((a, b) => dirn * (a.off - b.off)); }
+      return buildStack(o, n.x, n.y, n.w, n.h, pieces, t, ctx);
     };
-    res.sheets.forEach((s) => visit(s.root));
+    res.sheets.forEach((s) => (s.root = rebuild(s.root)));
     return res;
   }
   function finishBest(res, ctx, input, ms, tries) {
     let best = finish(res, ctx, input, ms, tries);
     for (const H of ['desc', 'asc', null]) for (const V of ['desc', 'asc', null]) {
-      if (!H && !V) continue;
       const f = finish(reorderStacks(cloneRes(res), ctx, { H, V }), ctx, input, ms, tries);
-      if (f.stats.setups < best.stats.setups || (f.stats.setups === best.stats.setups && f.sequence.length < best.sequence.length)) best = f;
+      const a = [f.stats.breakdownCuts, f.stats.setups, f.stats.cutCount], b = [best.stats.breakdownCuts, best.stats.setups, best.stats.cutCount];
+      if (cmpArr(a, b) < 0) best = f;
     }
     return best;
+  }
+
+  /* Column widths and panel heights worth trying for the breakdown plan: widths that hold 1-3 parts
+   * side by side, heights that hold a whole number of strips, all within the table saw's limit. */
+  function breakdownPatterns(parts, ctx) {
+    if (!ctx.bd || ctx.uh <= ctx.tsMax + EPS || ctx.uh > ctx.bdMax + EPS) return [];
+    const k = ctx.kerf, lim = Math.min(ctx.tsMax, ctx.bdMax);
+    const xs = new Set(), ys = new Set();
+    parts.forEach((p) => { xs.add(p.l); ys.add(p.w); if (p.rot) { xs.add(p.w); ys.add(p.l); } });
+    const r = (v) => Math.round(v * 64) / 64;
+    const widths = new Set();
+    const X = [...xs];
+    X.forEach((a) => { widths.add(r(a)); X.forEach((b) => { widths.add(r(a + b + k)); X.forEach((c) => widths.add(r(a + b + c + 2 * k))); }); });
+    const W = [...widths].filter((v) => v <= lim + EPS).sort((a, b) => b - a).slice(0, 8);
+    const H = new Set([r(ctx.tsMax)]);
+    ys.forEach((d) => { const n = Math.floor((ctx.tsMax + k) / (d + k)); if (n >= 1) H.add(r(n * (d + k) - k)); });
+    const Hs = [...H].filter((v) => v <= ctx.tsMax + EPS && v < ctx.uh).sort((a, b) => b - a).slice(0, 3);
+    const out = [];
+    W.forEach((cw) => Hs.forEach((ph) => out.push({ cw, ph })));
+    return out;
   }
 
   /* input: {L, W, kerf, trim, maxSheets, parts:[{name,l,w,qty,rot}], mode, bdMax (number|Infinity|null), budgetMs} */
@@ -274,7 +376,7 @@
       maxSheets: input.maxSheets || Infinity,
       bd: input.bdMax != null && input.bdMax > 0,
       bdMax: input.bdMax != null ? input.bdMax : Infinity,
-      tsReady: Math.max(input.L, input.W) / 2,
+      tsMax: input.tsMax > 0 ? input.tsMax : Infinity,
     };
     const items = [];
     input.parts.forEach((p, pi) => {
@@ -302,9 +404,12 @@
     };
     const rng = mulberry32(1234567);
     const sortKeys = Object.keys(SORTS);
+    const patterns = breakdownPatterns(input.parts, ctx);
+    const runP = (order, f, s, pat) => { ctx.pattern = pat; run(order, f, s, rng); ctx.pattern = null; };
     for (const sk of sortKeys) {
       const order = items.slice().sort(SORTS[sk]);
       for (const f of fits) for (const s of splits) run(order, f, s, rng);
+      for (const pat of patterns) for (const f of fits.slice(0, 2)) for (const s of splits.slice(0, 2)) runP(order, f, s, pat);
     }
     const budget = input.budgetMs || 350;
     while (performance.now() - t0 < budget && items.length > 1) {
@@ -316,13 +421,14 @@
       }
       const f = fits[Math.floor(rng() * fits.length)];
       const s = mode === 'strip' ? 'strip' : rng() < 0.5 ? splits[Math.floor(rng() * splits.length)] : 'rand';
-      run(order, f, s, rng);
+      if (patterns.length && rng() < 0.6) runP(order, f, s, patterns[Math.floor(rng() * patterns.length)]);
+      else run(order, f, s, rng);
     }
     const ms = performance.now() - t0;
     let best = null;
     for (const cand of pool) {
       const f = finishBest(cand, ctx, input, ms, tries);
-      const sc = [cand.score[0], f.stats.sheetCount, f.stats.setups, f.stats.cutCount];
+      const sc = [cand.score[0], f.stats.sheetCount, f.stats.breakdownCuts, f.stats.setups, f.stats.cutCount];
       if (!best || cmpArr(sc, best.sc) < 0) best = { f, sc };
     }
     return best.f;
@@ -414,7 +520,7 @@
       unplaced: res.unplaced,
       sequence: seq.groups,
       mode: ctx.mode,
-      L: input.L, W: input.W, kerf: ctx.kerf, trim: ctx.trim, bdMax: ctx.bd ? ctx.bdMax : null,
+      L: input.L, W: input.W, kerf: ctx.kerf, trim: ctx.trim, bdMax: ctx.bd ? ctx.bdMax : null, tsMax: ctx.bd ? ctx.tsMax : null,
       stats: {
         sheetCount: sheets.length,
         partArea: totalPart,
@@ -423,7 +529,7 @@
         cutCount: all.length,
         setups: seq.setups,
         breakdownCuts: all.filter((c) => c.bd).length,
-        ms: Math.round(ms), tries, heuristic: res.fit + '/' + res.split,
+        ms: Math.round(ms), tries, heuristic: res.fit + '/' + res.split + (res.pattern ? ` cols ${res.pattern.cw}/${res.pattern.ph}` : ''),
       },
     };
   }

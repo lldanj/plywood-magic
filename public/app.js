@@ -83,7 +83,7 @@
     ],
     view: { showCuts: true, showCutList: true },
     layout: 'strip',
-    breakdown: { on: false, max: '48', custom: '' },
+    breakdown: { on: false, max: '48', custom: '', tsMax: '36' },
   };
   let state;
   try { state = JSON.parse(localStorage.getItem(STORE_KEY)) || defaults; } catch (e) { state = defaults; }
@@ -226,6 +226,9 @@
     $('bdOn').checked = bd.on;
     $('bdMax').value = bd.max;
     $('bdCustom').value = bd.custom || '';
+    if (bd.tsMax == null) bd.tsMax = '36';
+    $('tsMax').value = bd.tsMax;
+    $('tsMax').oninput = (e) => { bd.tsMax = e.target.value; changed(); };
     const syncBd = () => { $('bdOpts').classList.toggle('off', !bd.on); $('bdCustom').hidden = bd.max !== 'custom'; };
     syncBd();
     $('bdOn').onchange = (e) => { bd.on = e.target.checked; syncBd(); changed(); };
@@ -241,11 +244,13 @@
     const kerf = parseLen(state.kerf), trim = parseLen(state.trim);
     if (!(kerf >= 0)) errs.push('Kerf isn\'t a valid measurement.');
     if (!(trim >= 0)) errs.push('Edge trim isn\'t a valid measurement.');
-    let bdMax = null;
+    let bdMax = null, tsMax = null;
     if (state.breakdown.on) {
       const b = state.breakdown;
       bdMax = b.max === 'custom' ? parseLen(b.custom) : parseFloat(b.max);
       if (!(bdMax > 0)) { errs.push('Breakdown saw: enter its longest cut.'); bdMax = null; }
+      tsMax = String(b.tsMax == null ? '' : b.tsMax).trim() === '' ? 36 : parseLen(b.tsMax);
+      if (!(tsMax > 0)) { errs.push('Table saw: enter the widest piece it can take.'); tsMax = null; }
     }
     const notes = [];
     const groups = state.stocks.map((s) => ({
@@ -269,7 +274,7 @@
       else if (bdMax) {
         const shortSide = Math.min(L, W) - 2 * trim;
         if (bdMax + 1e-6 < shortSide) notes.push(`${g.label}: your breakdown saw (${fmt(bdMax)}) can't cut across this ${fmtDim(L, W)} sheet, so it's planned for the table saw only.`);
-        else g.input.bdMax = bdMax;
+        else { g.input.bdMax = bdMax; g.input.tsMax = tsMax; }
       }
     });
     return { errs, notes, groups: used };
@@ -332,10 +337,10 @@
   function renderResult(msg) {
     const sum = $('summary'), out = $('sheets');
     if (!results) { sum.innerHTML = msg ? `<p class="hint">${esc(msg)}</p>` : ''; out.innerHTML = ''; return; }
-    const tot = { sheets: 0, part: 0, stock: 0, placed: 0, cuts: 0, unplaced: 0, setups: 0 };
+    const tot = { track: 0, sheets: 0, part: 0, stock: 0, placed: 0, cuts: 0, unplaced: 0, setups: 0 };
     results.forEach(({ res }) => {
       tot.sheets += res.stats.sheetCount; tot.part += res.stats.partArea; tot.stock += res.stats.stockArea;
-      tot.cuts += res.stats.cutCount; tot.unplaced += res.unplaced.length; tot.setups += res.stats.setups;
+      tot.cuts += res.stats.cutCount; tot.unplaced += res.unplaced.length; tot.setups += res.stats.setups; tot.track += res.stats.breakdownCuts;
       tot.placed += res.sheets.reduce((a, s) => a + s.parts.length, 0);
     });
     let html = `<div class="stats">
@@ -344,6 +349,7 @@
       <div><b>${tot.placed}</b><span>parts placed</span></div>
       <div><b>${tot.cuts}</b><span>cuts</span></div>
       <div title="Times you change the rip fence or crosscut stop"><b>${tot.setups}</b><span>setups</span></div>
+      ${results.some((r) => r.res.bdMax) ? `<div title="Cuts made with the track / circular saw"><b>${tot.track}</b><span>track cuts</span></div>` : ''}
     </div>`;
     html += layoutChooser();
     if (results.length > 1) {
@@ -388,17 +394,24 @@
   function layoutChooser() {
     const sum = (mode) => results.reduce((a, r) => {
       const st = r.both[mode].stats;
-      a.sheets += st.sheetCount; a.setups += st.setups; a.cuts += st.cutCount; a.unplaced += r.both[mode].unplaced.length;
+      a.sheets += st.sheetCount; a.setups += st.setups; a.track += st.breakdownCuts; a.cuts += st.cutCount; a.unplaced += r.both[mode].unplaced.length;
       return a;
-    }, { sheets: 0, setups: 0, cuts: 0, unplaced: 0 });
+    }, { sheets: 0, setups: 0, cuts: 0, unplaced: 0, track: 0 });
     const S = sum('strip'), Y = sum('yield');
-    const line = (t) => `${t.sheets} sheet${t.sheets === 1 ? '' : 's'} · ${t.setups} setup${t.setups === 1 ? '' : 's'} · ${t.cuts} cuts${t.unplaced ? ` · <span class="bad">${t.unplaced} don't fit</span>` : ''}`;
-    const yieldBetter = Y.unplaced < S.unplaced || (Y.unplaced === S.unplaced && Y.sheets < S.sheets);
+    const bdOn = results.some((r) => r.res.bdMax);
+    const line = (t) => `${t.sheets} sheet${t.sheets === 1 ? '' : 's'}${bdOn ? ` · ${t.track} track cut${t.track === 1 ? '' : 's'}` : ''} · ${t.setups} setup${t.setups === 1 ? '' : 's'} · ${t.cuts} cuts${t.unplaced ? ` · <span class="bad">${t.unplaced} don't fit</span>` : ''}`;
+    // Best: fits more, then fewer sheets, then fewer track-saw cuts, then fewer setups
+    const rank = (t) => [t.unplaced, t.sheets, t.track, t.setups];
+    const d = rank(Y).map((v, i) => v - rank(S)[i]).find((v) => v !== 0) || 0;
+    const yieldBetter = d < 0;
+    const why = (a, b) => (a.unplaced !== b.unplaced || a.sheets !== b.sheets ? 'saves material' : a.track !== b.track ? 'fewer track cuts' : 'recommended');
+    const tagS = !yieldBetter ? ` <span class="tag rec">${why(S, Y)}</span>` : '';
+    const tagY = yieldBetter ? ` <span class="tag rec">${why(Y, S)}</span>` : '';
     return `<div class="layouts">
       <label class="radio ${state.layout === 'strip' ? 'on' : ''}" title="Rip the sheet into strips, then crosscut the parts from them. Fewer saw setups."><input type="radio" name="layout" value="strip" ${state.layout === 'strip' ? 'checked' : ''}>
-        <span><b>Strip cutting</b>${yieldBetter ? '' : ' <span class="tag rec">recommended</span>'}<br><span class="hint">${line(S)}</span></span></label>
+        <span><b>Strip cutting</b>${tagS}<br><span class="hint">${line(S)}</span></span></label>
       <label class="radio ${state.layout === 'yield' ? 'on' : ''}" title="Tightest packing: uses the least material, but needs more saw setups."><input type="radio" name="layout" value="yield" ${state.layout === 'yield' ? 'checked' : ''}>
-        <span><b>Max yield</b>${yieldBetter ? ' <span class="tag rec">saves material</span>' : ''}<br><span class="hint">${line(Y)}</span></span></label>
+        <span><b>Max yield</b>${tagY}<br><span class="hint">${line(Y)}</span></span></label>
     </div>`;
   }
 
@@ -415,13 +428,13 @@
     det.className = 'sequence';
     const multiSheet = res.sheets.length > 1;
     const st = res.stats;
-    det.innerHTML = `<summary>Cut order: ${st.cutCount} cuts, ${st.setups} saw setup${st.setups === 1 ? '' : 's'}${st.breakdownCuts ? `, ${st.breakdownCuts} breakdown cut${st.breakdownCuts === 1 ? '' : 's'} first` : ''}</summary>`;
+    det.innerHTML = `<summary>Cut order: ${st.cutCount} cuts, ${st.setups} saw setup${st.setups === 1 ? '' : 's'}${st.breakdownCuts ? `, ${st.breakdownCuts} track-saw cut${st.breakdownCuts === 1 ? '' : 's'}` : ''}</summary>`;
     const body = document.createElement('div');
     let html = res.trim > 0 ? `<p class="pre">First trim ${fmt(res.trim)} off every edge of each sheet.</p>` : '';
     let setupNo = 0;
     res.sequence.forEach((g) => {
       let title;
-      if (g.type === 'breakdown') title = `Break down ${multiSheet ? 'the sheets' : 'the sheet'}: track / circular saw${res.bdMax && isFinite(res.bdMax) ? ` (cuts up to ${fmt(res.bdMax)})` : ''}`;
+      if (g.type === 'breakdown') title = `Track / circular saw${res.tsMax && isFinite(res.tsMax) ? `: pieces wider than ${fmt(res.tsMax)}` : ''}`;
       else title = `Setup ${++setupNo}: ` + (g.type === 'rip' ? `rip fence at ${fmt(g.value)}` : `crosscut stop at ${fmt(g.value)}`);
       html += `<div class="setup ${g.type}"><h4>${title} <span class="hint">${g.cuts.length} cut${g.cuts.length === 1 ? '' : 's'}</span></h4><ol class="cutlist">` +
         g.cuts.map((c) => `<li value="${c.n}">${cutText(c, multiSheet)}</li>`).join('') + '</ol></div>';
@@ -506,7 +519,7 @@
     const multiStock = results.length > 1;
     let h = `<header class="rep-head"><h1>${esc(title)}</h1>
       <div class="hint">${date} · Blade kerf ${fmt(kerf)} · Edge trim ${trim > 0 ? fmt(trim) + ' each side' : 'none (factory edges kept)'}
-        · ${state.layout === 'strip' ? 'Strip cutting' : 'Max yield'}${results[0].res.bdMax ? ` · Breakdown saw up to ${isFinite(results[0].res.bdMax) ? fmt(results[0].res.bdMax) : 'any length'}` : ''}</div></header>`;
+        · ${state.layout === 'strip' ? 'Strip cutting' : 'Max yield'}${results[0].res.bdMax ? ` · Track saw cuts up to ${isFinite(results[0].res.bdMax) ? fmt(results[0].res.bdMax) : 'any length'}${results[0].res.tsMax && isFinite(results[0].res.tsMax) ? ` · Table saw takes pieces up to ${fmt(results[0].res.tsMax)} wide` : ''}` : ''}</div></header>`;
 
     const missing = results.reduce((a, r) => a + r.res.unplaced.length, 0);
     if (missing) h += `<div class="warn"><b>${missing} part${missing === 1 ? '' : 's'} didn't fit</b> — see the Parts table.</div>`;

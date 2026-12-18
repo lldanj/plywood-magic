@@ -21,7 +21,7 @@ Give it your sheet size and a list of parts, and it shows:
 - **Guillotine cuts only.** Every cut goes all the way across the piece being cut, so the plan works on a table saw or track saw.
 - **Strip cutting or max yield.** By default it rips strips and puts same-width parts on shared strips, then crosscuts, which is how most woodworkers break down sheets. It also shows the tightest "max yield" layout next to it, so you can pick per job.
 - **Fewest saw setups.** Cuts are ordered so you rip everything at one fence setting, then move the fence, and do the same with crosscut stops. It batches across sheets and never asks for a cut before its piece exists. Steps are grouped as "Setup 1: rip fence at 5"…".
-- **Optional breakdown step.** If you start with a track saw or circular saw, set its longest cut (48", 96" or custom). The first cuts on each full sheet stay within that length, and everything after is planned for the table saw.
+- **Track saw + table saw.** Tick "Break down sheets first" and set your track or circular saw's longest cut (48", 96" or custom) and the widest piece your table saw can take (36" by default). Pieces too wide for the table saw are cut with the track saw, and the plan uses as few track-saw cuts as it can: typically a couple of crosscuts into columns, a cut across each column, then everything else on the table saw.
 - **Multiple sheet types.** Set up several stocks (e.g. 3/4" plywood, 1/4" back panel), each with its own size, grain and sheet limit, then pick a sheet type for each part.
 - **Choose the number of sheets for each job.** Use "as many as needed", or limit it to N sheets and see which parts don't fit.
 - **Paste a list.** Add many parts at once as `name, length, width, qty[, r]`.
