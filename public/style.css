@@ -185,3 +185,64 @@ table.rep .bad, .report .bad { color: #a33; font-weight: 600; }
 .upd-banner.error { background: var(--warn); border-bottom-color: var(--warn-line); }
 .upd-banner.ok { background: #e9f6ec; }
 @media print { .upd-banner { display: none !important; } }
+
+/* ---------- compact, one-screen layout ---------- */
+.topbar { padding: 7px 18px; }
+.topbar button { padding: 4px 11px; }
+.layout { gap: 14px; padding: 12px 16px 16px; grid-template-columns: minmax(360px, 450px) 1fr; }
+.panel { padding: 12px 14px; }
+h2 { margin: 4px 0 6px; }
+h2:not(:first-child) { margin-top: 14px; }
+label.job { margin-bottom: 8px; }
+input, textarea { padding: 4px 7px; }
+.grid2 { gap: 6px 10px; }
+.check { margin-top: 6px; }
+.hint { margin: 2px 0 6px; }
+.row-actions { margin-top: 6px; }
+.row-actions button { padding: 4px 10px; }
+table.parts td { padding: 1px 3px; }
+
+.breakdown { margin-top: 8px; padding: 6px 10px; }
+.bd-opts { margin-top: 4px; display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; }
+.bd-opts label { display: flex; align-items: center; gap: 6px; }
+.bd-opts select { margin: 0; padding: 3px 4px; }
+.bd-opts .hint { margin: 0; }
+
+.stock-card { padding: 8px 10px; margin-bottom: 8px; }
+.stock-head { margin-bottom: 6px; }
+.stock-dims { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px 10px; align-items: end; }
+.stock-dims label input.len { margin-top: 3px; }
+.stock-dims .check { margin: 0 0 6px; white-space: nowrap; }
+.stock-card .sheet-mode { margin-top: 6px; padding: 4px 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+.stock-card .sheet-mode .radio { margin: 0; }
+.stock-card .sheet-mode .num { padding: 2px 4px; width: 52px; }
+
+.stats { gap: 8px; }
+.stats > div:not(.view-opts) { padding: 3px 10px; min-width: 0; display: flex; align-items: baseline; gap: 5px; }
+.stats b { display: inline; font-size: 18px; }
+.layouts { gap: 8px; margin-top: 8px; }
+.layouts label.radio { padding: 5px 10px; }
+.summary > .hint { margin: 6px 0 0; }
+.view-opts { margin: 0; gap: 16px; }
+.view-opts .check { margin-top: 4px; }
+.sheet { margin-top: 8px; padding-top: 6px; }
+.sheet h3 { margin-bottom: 4px; }
+.sheet-svg { max-height: var(--sheet-h, none); }
+.by-stock { margin-top: 6px; }
+.stock-title { margin-top: 14px; }
+
+/* on a computer screen: the page fits the window and each panel scrolls on its own */
+@media screen and (min-width: 961px) {
+  body:not(.report-mode) { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+  body:not(.report-mode) .layout { flex: 1 1 auto; min-height: 0; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+  body:not(.report-mode) .layout > .panel { overflow: auto; min-height: 0; position: static; }
+  body:not(.report-mode) .panel.results { padding-bottom: 60px; }
+}
+.stats { align-items: center; }
+.stats .view-opts { margin-left: auto; padding: 0; background: none; border: none; display: flex; gap: 14px; }
+.stats .view-opts .check { margin: 0; }
+.warn { margin-top: 8px; padding: 5px 10px; }
+.blade-note { margin-top: 10px; }
+label.job { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+label.job input { margin-top: 0; }
+@media print { .sheet-svg { max-height: none !important; } }

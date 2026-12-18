@@ -25,7 +25,7 @@
 
 <main class="layout">
   <section class="panel inputs">
-    <label class="job">Job name <span class="hint">(optional — titles the cut list)</span><input id="jobName" placeholder="e.g. Garage drawers"></label>
+    <label class="job" title="Optional. Becomes the title of the cut list.">Job name<input id="jobName" placeholder="optional, e.g. Garage drawers"></label>
 
     <h2>Saw</h2>
     <div class="grid2">
@@ -34,7 +34,7 @@
     </div>
     <div class="breakdown">
       <label class="check"><input type="checkbox" id="bdOn"> Break down sheets first with a track / circular saw</label>
-      <div id="bdOpts" class="bd-opts">
+      <div id="bdOpts" class="bd-opts" title="Breakdown cuts stay within this length; the rest is planned for the table saw. Unchecked: everything, including full-sheet rips, is planned for the table saw.">
         <label>Longest cut it can make
           <select id="bdMax">
             <option value="48">48"</option>
@@ -43,7 +43,6 @@
           </select>
           <input id="bdCustom" class="len" placeholder="e.g. 62" hidden>
         </label>
-        <p class="hint">Breakdown cuts stay within this length. The rest is planned for the table saw. Leave this unchecked to plan everything, including full-sheet rips, on the table saw.</p>
       </div>
     </div>
 
@@ -52,7 +51,7 @@
     <div class="row-actions"><button id="addStock" class="ghost">+ Add sheet type</button></div>
 
     <h2>Parts</h2>
-    <p class="hint">Enter <b>length along the grain</b> first. Fractions OK: <code>23 1/2</code>, <code>23-1/2</code>, <code>23.5</code>, <code>2' 3"</code>.</p>
+    <p class="hint"><b>Length runs along the grain.</b> Fractions OK: <code>23 1/2</code>, <code>23.5</code>, <code>2' 3"</code>.</p>
     <table class="parts" id="partsTable">
       <thead id="partsHead"></thead>
       <tbody id="partsBody"></tbody>
@@ -74,8 +73,8 @@
   <section class="panel results">
     <div id="summary" class="summary"></div>
     <div class="view-opts">
-      <label class="check"><input type="checkbox" id="showCuts" checked> Show cut numbers</label>
-      <label class="check"><input type="checkbox" id="showCutList" checked> Show cut order</label>
+      <label class="check"><input type="checkbox" id="showCuts" checked> Cut numbers</label>
+      <label class="check"><input type="checkbox" id="showCutList" checked> Cut order</label>
     </div>
     <div id="sheets"></div>
   </section>

@@ -112,13 +112,13 @@
           <input data-k="name" class="stock-name" placeholder="Sheet type ${i + 1} — e.g. 3/4 birch" value="${esc(s.name)}">
           ${multi() ? '<button class="icon" data-del title="Remove this sheet type">×</button>' : ''}
         </div>
-        <div class="grid2">
+        <div class="stock-dims">
           <label>Length (along grain)<input data-k="length" class="len" value="${esc(s.length)}"></label>
           <label>Width<input data-k="width" class="len" value="${esc(s.width)}"></label>
+          <label class="check"><input type="checkbox" data-k="grain" ${s.grain ? 'checked' : ''}> Has grain</label>
         </div>
-        <label class="check"><input type="checkbox" data-k="grain" ${s.grain ? 'checked' : ''}> Has grain (runs along length)</label>
         <div class="sheet-mode">
-          <span class="lbl">Sheets for this job</span>
+          <span class="lbl">Sheets:</span>
           <label class="radio"><input type="radio" name="mode-${s.id}" value="unlimited" ${s.mode !== 'limited' ? 'checked' : ''}> As many as needed</label>
           <label class="radio"><input type="radio" name="mode-${s.id}" value="limited" ${s.mode === 'limited' ? 'checked' : ''}> Only <input data-k="count" type="number" min="1" class="num" value="${s.count}"> sheet(s)</label>
         </div>`;
@@ -316,6 +316,19 @@
   /* ---------- rendering ---------- */
   const PALETTE = ['#e9c46a', '#a8d5ba', '#9ecae1', '#f4a6a6', '#c3b1e1', '#f7c59f', '#b5d99c', '#f2d0a9', '#a0c4ff', '#ffd6a5'];
 
+  /* size sheet drawings so the first one fits in the visible part of the results panel */
+  const VIEW_OPTS = document.querySelector('.view-opts');
+  const wideMQ = window.matchMedia('screen and (min-width: 961px)');
+  function fitSheets() {
+    const panel = document.querySelector('.panel.results');
+    const svg = panel && panel.querySelector('.sheet-svg');
+    if (!svg || !wideMQ.matches) { if (panel) panel.style.removeProperty('--sheet-h'); return; }
+    const top = svg.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop;
+    panel.style.setProperty('--sheet-h', Math.max(240, panel.clientHeight - top - 16) + 'px');
+  }
+  window.addEventListener('resize', fitSheets);
+  if (window.ResizeObserver) new ResizeObserver(() => fitSheets()).observe(document.querySelector('.panel.results'));
+
   function renderResult(msg) {
     const sum = $('summary'), out = $('sheets');
     if (!results) { sum.innerHTML = msg ? `<p class="hint">${esc(msg)}</p>` : ''; out.innerHTML = ''; return; }
@@ -326,11 +339,11 @@
       tot.placed += res.sheets.reduce((a, s) => a + s.parts.length, 0);
     });
     let html = `<div class="stats">
-      <div><b>${tot.sheets}</b><span>sheet${tot.sheets === 1 ? '' : 's'} total</span></div>
+      <div><b>${tot.sheets}</b><span>sheet${tot.sheets === 1 ? '' : 's'}</span></div>
       <div><b>${tot.stock ? ((100 * tot.part) / tot.stock).toFixed(0) : 0}%</b><span>yield</span></div>
       <div><b>${tot.placed}</b><span>parts placed</span></div>
       <div><b>${tot.cuts}</b><span>cuts</span></div>
-      <div title="Times you change the rip fence or crosscut stop"><b>${tot.setups}</b><span>saw setups</span></div>
+      <div title="Times you change the rip fence or crosscut stop"><b>${tot.setups}</b><span>setups</span></div>
     </div>`;
     html += layoutChooser();
     if (results.length > 1) {
@@ -338,8 +351,8 @@
         `<li><b>${esc(label)}</b>: ${res.stats.sheetCount} sheet${res.stats.sheetCount === 1 ? '' : 's'} of ${fmtDim(res.L, res.W)}, ${res.stats.yieldPct.toFixed(0)}% yield${res.unplaced.length ? `, <span class="bad">${res.unplaced.length} didn't fit</span>` : ''}</li>`).join('') + '</ul>';
     }
     const k = results[0].res.kerf;
-    if (k > 0) html += `<p class="hint">Measurements in the cut steps are to the <b>near side of the blade</b>; the blade (${fmt(k)}) goes into the leftover side.</p>`;
     sum.innerHTML = html;
+    sum.querySelector('.stats').appendChild(VIEW_OPTS); // the show-cuts boxes sit at the end of the summary row
 
     out.innerHTML = '';
     results.forEach(({ label, stock, res }) => {
@@ -360,6 +373,8 @@
     });
     out.querySelectorAll('input[name=layout]').forEach((r) => (r.onchange = () => setLayout(r.value)));
     $('summary').querySelectorAll('input[name=layout]').forEach((r) => (r.onchange = () => setLayout(r.value)));
+    if (k > 0) out.insertAdjacentHTML('beforeend', `<p class="hint blade-note">Measurements in the cut steps are to the <b>near side of the blade</b>; the blade (${fmt(k)}) goes into the leftover side.</p>`);
+    fitSheets();
   }
 
   function setLayout(v) {
@@ -380,10 +395,10 @@
     const line = (t) => `${t.sheets} sheet${t.sheets === 1 ? '' : 's'} · ${t.setups} setup${t.setups === 1 ? '' : 's'} · ${t.cuts} cuts${t.unplaced ? ` · <span class="bad">${t.unplaced} don't fit</span>` : ''}`;
     const yieldBetter = Y.unplaced < S.unplaced || (Y.unplaced === S.unplaced && Y.sheets < S.sheets);
     return `<div class="layouts">
-      <label class="radio ${state.layout === 'strip' ? 'on' : ''}"><input type="radio" name="layout" value="strip" ${state.layout === 'strip' ? 'checked' : ''}>
-        <span><b>Strip cutting</b>${yieldBetter ? '' : ' <span class="tag rec">recommended</span>'}<br><span class="hint">Rip strips, then crosscut. ${line(S)}</span></span></label>
-      <label class="radio ${state.layout === 'yield' ? 'on' : ''}"><input type="radio" name="layout" value="yield" ${state.layout === 'yield' ? 'checked' : ''}>
-        <span><b>Max yield</b>${yieldBetter ? ' <span class="tag rec">saves material</span>' : ''}<br><span class="hint">Tightest packing. ${line(Y)}</span></span></label>
+      <label class="radio ${state.layout === 'strip' ? 'on' : ''}" title="Rip the sheet into strips, then crosscut the parts from them. Fewer saw setups."><input type="radio" name="layout" value="strip" ${state.layout === 'strip' ? 'checked' : ''}>
+        <span><b>Strip cutting</b>${yieldBetter ? '' : ' <span class="tag rec">recommended</span>'}<br><span class="hint">${line(S)}</span></span></label>
+      <label class="radio ${state.layout === 'yield' ? 'on' : ''}" title="Tightest packing: uses the least material, but needs more saw setups."><input type="radio" name="layout" value="yield" ${state.layout === 'yield' ? 'checked' : ''}>
+        <span><b>Max yield</b>${yieldBetter ? ' <span class="tag rec">saves material</span>' : ''}<br><span class="hint">${line(Y)}</span></span></label>
     </div>`;
   }
 
