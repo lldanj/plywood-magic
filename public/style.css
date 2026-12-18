@@ -255,3 +255,4 @@ label.job input { margin-top: 0; }
 .jobs-row button { padding: 3px 10px; }
 .jobs-links { margin: 2px 0 6px; }
 .jobs-links #jobStatus { color: var(--accent); }
+.grid2.grid3 { grid-template-columns: 1fr 1fr 1fr; }

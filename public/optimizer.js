@@ -23,6 +23,17 @@
   }
 
   const mkNode = (x, y, w, h, kind) => ({ x, y, w, h, kind: kind || '', children: null, cut: null, part: null });
+  /* Trim allowance. A piece's sw/sh is the drop it must keep in that direction: a piece whose size
+   * comes from a leftover (after other strips and their kerfs) or from a track-saw cut isn't an exact
+   * size, so no part may fill it edge to edge. Parts are always cut to size against the fence or stop,
+   * and any error in the kerf or the track cut ends up in the drop. */
+  const slack = (n, sw, sh) => { n.sw = sw || 0; n.sh = sh || 0; return n; };
+  const usableW = (n) => n.w - (n.sw || 0), usableH = (n) => n.h - (n.sh || 0);
+  // A part dimension too big for the table saw (with the allowance) can only be cut with the track
+  // saw anyway: no allowance for it, and it may fill a piece edge to edge.
+  const trackOnly = (d, ctx) => ctx.bd && ctx.allow > 0 && d + ctx.allow > ctx.tsMax + EPS;
+  const fitsW = (n, d, ctx) => d <= (trackOnly(d, ctx) ? n.w : usableW(n)) + EPS;
+  const fitsH = (n, d, ctx) => d <= (trackOnly(d, ctx) ? n.h : usableH(n)) + EPS;
 
   const SORTS = {
     area: (a, b) => b.l * b.w - a.l * a.w,
@@ -72,35 +83,89 @@
   /* Directions in which a part can be cut out of free rectangle fr, with how many track cuts each. */
   function allowedDirs(fr, pw, ph, ctx) {
     if (!ctx.bd) return null;
-    const out = [];
+    const out = [], A = ctx.allow, k = ctx.kerf;
+    // [orientation, piece w, piece h, room left beside the part]
     const tryDir = (d, cuts) => {
       let bd = 0;
-      for (const c of cuts) { const sw = sawFor(c[0], c[1], c[2], ctx); if (!sw) return; if (sw === 'bd') bd++; }
+      for (const c of cuts) {
+        const sw = sawFor(c[0], c[1], c[2], ctx);
+        if (!sw) return;
+        // a track cut that sets the part's size needs room to be cut oversize instead, unless the part
+        // is too big for the table saw that way anyway (then only the track saw can cut it)
+        if (sw === 'bd') { bd++; if (A > 0 && c[3] <= A + k + EPS && c[4] + A <= ctx.tsMax + EPS) return; }
+      }
       out.push({ d, bd });
     };
-    tryDir('H', [fr.h - ph > EPS && ['H', fr.w, fr.h], fr.w - pw > EPS && ['V', fr.w, ph]].filter(Boolean));
-    tryDir('V', [fr.w - pw > EPS && ['V', fr.w, fr.h], fr.h - ph > EPS && ['H', pw, fr.h]].filter(Boolean));
+    tryDir('H', [fr.h - ph > EPS && ['H', fr.w, fr.h, fr.h - ph, ph], fr.w - pw > EPS && ['V', fr.w, ph, fr.w - pw, pw]].filter(Boolean));
+    tryDir('V', [fr.w - pw > EPS && ['V', fr.w, fr.h, fr.w - pw, pw], fr.h - ph > EPS && ['H', pw, fr.h, fr.h - ph, ph]].filter(Boolean));
     return out;
   }
 
   function place(sheet, fr, item, pw, ph, rotated, dir, ctx) {
-    const k = ctx.kerf;
+    const k = ctx.kerf, A = ctx.allow;
     sheet.free.splice(sheet.free.indexOf(fr), 1);
     const { x, y, w, h } = fr;
-    const part = { name: item.name, pi: item.pi, l: item.l, w: item.w, x, y, pw, ph, rotated };
     const mk = (...a) => { const n = mkNode(...a); n.panel = fr.panel; return n; };
-    if (fr.panel != null) { sheet.ptypes = sheet.ptypes || {}; (sheet.ptypes[fr.panel] = sheet.ptypes[fr.panel] || new Set()).add(item.pi); }
     const addFree = (n) => { if (n.w > EPS && n.h > EPS) sheet.free.push(n); };
     const mark = (node) => markCut(node, ctx);
+    const exact = (node) => (node.cut.bd ? A : 0); // a track cut never gives an exact size
+    // A track cut that would set the part's size is made oversize instead (by the allowance);
+    // the table saw then cuts the part to size out of that piece.
+    if (A > 0 && ctx.bd) {
+      const cuts = dir === 'H'
+        ? [['H', w, h, h - ph], ['V', w, h - ph > EPS ? ph : h, w - pw]]
+        : [['V', w, h, w - pw], ['H', w - pw > EPS ? pw : w, h, h - ph]];
+      for (let ci = 0; ci < cuts.length; ci++) {
+        const [o, cw, ch, room] = cuts[ci];
+        if (room <= A + k + EPS || sawFor(o, cw, ch, ctx) !== 'bd') continue;
+        if ((o === 'H' ? ph : pw) + A > ctx.tsMax + EPS) continue; // too big for the table saw: track cut it is
+        if (ci === 1 && sawFor(o, w, h, ctx) !== 'bd') {
+          // The oversize cut only works on the piece left after the first cut: make that cut, then go on.
+          let piece, rest;
+          if (dir === 'H') {
+            fr.cut = { o: 'H', pos: y + ph, a: x, b: x + w, pieceW: w, pieceH: h, off: ph };
+            mark(fr);
+            piece = slack(mk(x, y, w, ph), fr.sw, exact(fr));
+            rest = slack(mk(x, y + ph + k, w, h - ph - k), fr.sw, A);
+          } else {
+            fr.cut = { o: 'V', pos: x + pw, a: y, b: y + h, pieceW: w, pieceH: h, off: pw };
+            mark(fr);
+            piece = slack(mk(x, y, pw, h), exact(fr), fr.sh);
+            rest = slack(mk(x + pw + k, y, w - pw - k, h, fr.kind), A, fr.sh);
+          }
+          fr.children = [piece].concat(rest.w > EPS && rest.h > EPS ? [rest] : []);
+          addFree(rest);
+          sheet.free.push(piece);
+          return place(sheet, piece, item, pw, ph, rotated, dir, ctx);
+        }
+        let piece, rest;
+        if (o === 'H') {
+          fr.cut = { o: 'H', pos: y + ph + A, a: x, b: x + w, pieceW: w, pieceH: h, off: ph + A };
+          piece = slack(mk(x, y, w, ph + A), fr.sw, A);
+          rest = slack(mk(x, y + ph + A + k, w, h - ph - A - k), fr.sw, A);
+        } else {
+          fr.cut = { o: 'V', pos: x + pw + A, a: y, b: y + h, pieceW: w, pieceH: h, off: pw + A };
+          piece = slack(mk(x, y, pw + A, h), A, fr.sh);
+          rest = slack(mk(x + pw + A + k, y, w - pw - A - k, h, fr.kind), A, fr.sh);
+        }
+        mark(fr);
+        fr.children = [piece, rest];
+        addFree(rest);
+        sheet.free.push(piece);
+        return place(sheet, piece, item, pw, ph, rotated, dir, ctx);
+      }
+    }
+    const part = { name: item.name, pi: item.pi, l: item.l, w: item.w, x, y, pw, ph, rotated };
+    if (fr.panel != null) { sheet.ptypes = sheet.ptypes || {}; (sheet.ptypes[fr.panel] = sheet.ptypes[fr.panel] || new Set()).add(item.pi); }
     if (dir === 'H') {
       let top = fr;
       if (h - ph > EPS) {
         fr.cut = { o: 'H', pos: y + ph, a: x, b: x + w, pieceW: w, pieceH: h, off: ph };
         mark(fr);
-        top = mk(x, y, w, ph);
+        top = slack(mk(x, y, w, ph), fr.sw, exact(fr));
         fr.children = [top];
         const bh = h - ph - k;
-        if (bh > EPS) { const b = mk(x, y + ph + k, w, bh); fr.children.push(b); addFree(b); }
+        if (bh > EPS) { const b = slack(mk(x, y + ph + k, w, bh), fr.sw, A); fr.children.push(b); addFree(b); }
       }
       if (w - pw > EPS) {
         top.cut = { o: 'V', pos: x + pw, a: y, b: y + ph, pieceW: w, pieceH: ph, off: pw };
@@ -108,17 +173,17 @@
         const pn = mk(x, y, pw, ph); pn.part = part;
         top.children = [pn];
         const rw = w - pw - k;
-        if (rw > EPS) { const r = mk(x + pw + k, y, rw, ph, top.kind); top.children.push(r); addFree(r); }
+        if (rw > EPS) { const r = slack(mk(x + pw + k, y, rw, ph, top.kind), A, top.sh); top.children.push(r); addFree(r); }
       } else top.part = part;
     } else {
       let left = fr;
       if (w - pw > EPS) {
         fr.cut = { o: 'V', pos: x + pw, a: y, b: y + h, pieceW: w, pieceH: h, off: pw };
         mark(fr);
-        left = mk(x, y, pw, h);
+        left = slack(mk(x, y, pw, h), exact(fr), fr.sh);
         fr.children = [left];
         const rw = w - pw - k;
-        if (rw > EPS) { const r = mk(x + pw + k, y, rw, h, fr.kind); fr.children.push(r); addFree(r); }
+        if (rw > EPS) { const r = slack(mk(x + pw + k, y, rw, h, fr.kind), A, fr.sh); fr.children.push(r); addFree(r); }
       }
       if (h - ph > EPS) {
         left.cut = { o: 'H', pos: y + ph, a: x, b: x + pw, pieceW: pw, pieceH: h, off: ph };
@@ -126,7 +191,7 @@
         const pn = mk(x, y, pw, ph); pn.part = part;
         left.children = [pn];
         const bh = h - ph - k;
-        if (bh > EPS) { const b = mk(x, y + ph + k, pw, bh); left.children.push(b); addFree(b); }
+        if (bh > EPS) { const b = slack(mk(x, y + ph + k, pw, bh), left.sw, A); left.children.push(b); addFree(b); }
       } else left.part = part;
     }
   }
@@ -147,8 +212,9 @@
     while (node.w > cw + k + EPS) {
       node.cut = { o: 'V', pos: node.x + cw, a: node.y, b: node.y + node.h, pieceW: node.w, pieceH: node.h, off: cw };
       markCut(node, ctx);
-      const col = mk(node.x, node.y, cw, node.h);
-      const right = mk(node.x + cw + k, node.y, node.w - cw - k, node.h);
+      const A = node.cut.bd ? ctx.allow : 0;
+      const col = slack(mk(node.x, node.y, cw, node.h), A, node.sh);
+      const right = slack(mk(node.x + cw + k, node.y, node.w - cw - k, node.h), ctx.allow, node.sh);
       node.children = [col, right];
       chain.push(node); cols.push(col);
       node = right;
@@ -159,7 +225,7 @@
       while (n.h > ctx.tsMax + EPS && n.h - ph - k > EPS) {
         n.cut = { o: 'H', pos: n.y + ph, a: n.x, b: n.x + n.w, pieceW: n.w, pieceH: n.h, off: ph };
         markCut(n, ctx);
-        const top = mk(n.x, n.y, n.w, ph), bot = mk(n.x, n.y + ph + k, n.w, n.h - ph - k);
+        const top = slack(mk(n.x, n.y, n.w, ph), n.sw, n.cut.bd ? ctx.allow : 0), bot = slack(mk(n.x, n.y + ph + k, n.w, n.h - ph - k), n.sw, ctx.allow);
         n.children = [top, bot];
         panels.push(top);
         n = bot;
@@ -172,29 +238,31 @@
   /* Column-per-part-type plan: columns are opened as needed, each sized for the part that opens it
    * (as many across as the table saw takes), and cut into panels holding whole rows of that part. */
   function openColumn(s, ctx, pw, ph) {
-    const raw = s.raw, k = ctx.kerf, T = ctx.tsMax;
-    if (!raw || raw.w < pw - EPS || raw.h < ph - EPS) return null;
-    const across = Math.max(1, Math.floor((Math.min(T, ctx.bdMax) + k + EPS) / (pw + k)));
-    const cw = Math.min(across * (pw + k) - k, raw.w);
+    const raw = s.raw, k = ctx.kerf, T = ctx.tsMax, A = ctx.allow;
+    if (!raw || !fitsW(raw, pw, ctx) || !fitsH(raw, ph, ctx)) return null;
+    const Aw = trackOnly(pw, ctx) ? 0 : A;
+    const across = Math.max(1, Math.floor((Math.min(T, ctx.bdMax) - Aw + k + EPS) / (pw + k)));
+    const cw = Math.min(across * (pw + k) - k + Aw, raw.w);
     let col;
     if (raw.w > T + EPS && raw.w - cw - k > EPS) {
       raw.cut = { o: 'V', pos: raw.x + cw, a: raw.y, b: raw.y + raw.h, pieceW: raw.w, pieceH: raw.h, off: cw };
       markCut(raw, ctx);
       if (!raw.cut.bd && raw.cut.len > ctx.bdMax + EPS) { raw.cut = null; return null; }
-      col = mk(raw.x, raw.y, cw, raw.h);
-      const rest = mk(raw.x + cw + k, raw.y, raw.w - cw - k, raw.h);
+      col = slack(mk(raw.x, raw.y, cw, raw.h), raw.cut.bd ? A : 0, raw.sh);
+      if (!fitsW(col, pw, ctx)) { raw.cut = null; return null; }
+      const rest = slack(mk(raw.x + cw + k, raw.y, raw.w - cw - k, raw.h), A, raw.sh);
       raw.children = [col, rest];
       s.chain.push(raw); s.cols.push(col);
       s.raw = rest;
     } else { col = raw; s.cols.push(col); s.raw = null; }
-    const rows = Math.max(1, Math.floor((T + k + EPS) / (ph + k)));
-    const p1 = Math.min(rows * (ph + k) - k, col.h);
+    const rows = Math.max(1, Math.floor((T - A + k + EPS) / (ph + k)));
+    const p1 = Math.min(rows * (ph + k) - k + A, col.h);
     const made = [];
     let n = col;
     while (n.h > T + EPS && n.h - p1 - k > EPS) {
       n.cut = { o: 'H', pos: n.y + p1, a: n.x, b: n.x + n.w, pieceW: n.w, pieceH: n.h, off: p1 };
       markCut(n, ctx);
-      const top = mk(n.x, n.y, n.w, p1), bot = mk(n.x, n.y + p1 + k, n.w, n.h - p1 - k);
+      const top = slack(mk(n.x, n.y, n.w, p1), n.sw, n.cut.bd ? A : 0), bot = slack(mk(n.x, n.y + p1 + k, n.w, n.h - p1 - k), n.sw, A);
       n.children = [top, bot];
       made.push(top); n = bot;
     }
@@ -231,7 +299,7 @@
       let best = null;
       const consider = (si, sh, fr) => {
         const tryO = (pw, ph, rotated) => {
-          if (pw <= fr.w + EPS && ph <= fr.h + EPS) {
+          if (fitsW(fr, pw, ctx) && fitsH(fr, ph, ctx)) {
             const dirs = allowedDirs(fr, pw, ph, ctx);
             if (dirs && !dirs.length) return;
             let aff = 0;
@@ -271,6 +339,14 @@
         const minBd = Math.min(...best.dirs.map((d) => d.bd));
         const ok = best.dirs.filter((d) => d.bd === minBd).map((d) => d.d);
         if (!ok.includes(dir)) dir = ok[0];
+      }
+      // A leftover too narrow for any part (e.g. the trim allowance) is cut off the whole piece
+      // first, once, rather than off every strip cut from it.
+      if (ctx.allow > 0 && (ctx.trimFirst === 'all' || (ctx.trimFirst instanceof Set && ctx.trimFirst.has(it.pi)))) {
+        const fr = best.fr, lw = fr.w - best.pw, lh = fr.h - best.ph;
+        const can = (d) => !best.dirs || best.dirs.some((x) => x.d === d && x.bd === Math.min(...best.dirs.map((y) => y.bd)));
+        if (dir === 'H' && lw > EPS && lw < ctx.minX + ctx.kerf - EPS && lh > EPS && can('V')) dir = 'V';
+        else if (dir === 'V' && lh > EPS && lh < ctx.minY + ctx.kerf - EPS && lw > EPS && can('H')) dir = 'H';
       }
       place(best.sh, best.fr, it, best.pw, best.ph, best.rotated, dir, ctx);
     }
@@ -394,7 +470,7 @@
         cur = cur.children.length > 1 ? cur.children[1] : null;
       }
       const tail = chain[chain.length - 1].children[1] || null;
-      if (chain.length < 2) { n.children = n.children.map(rebuild); return n; }
+      if (chain.length < 2 || (ctx.allow > 0 && chain.some((c) => c.cut.bd))) { n.children = n.children.map(rebuild); return n; }
       const pieces = chain.map((c) => ({ node: rebuild(c.children[0]), off: c.cut.off }));
       const t = tail ? rebuild(tail) : null;
       if (order[o]) { const dirn = order[o] === 'asc' ? 1 : -1; pieces.sort((a, b) => dirn * (a.off - b.off)); }
@@ -404,12 +480,14 @@
     return res;
   }
   function finishBest(res, ctx, input, ms, tries) {
-    let best = finish(res, ctx, input, ms, tries);
+    let best = finish(res, ctx, input, ms, tries), bestRes = res;
     for (const H of ['desc', 'asc', null]) for (const V of ['desc', 'asc', null]) {
-      const f = finish(reorderStacks(cloneRes(res), ctx, { H, V }), ctx, input, ms, tries);
+      const v = reorderStacks(cloneRes(res), ctx, { H, V });
+      const f = finish(v, ctx, input, ms, tries);
       const a = [f.stats.breakdownCuts + f.stats.setups, f.stats.breakdownCuts, f.stats.cutCount], b = [best.stats.breakdownCuts + best.stats.setups, best.stats.breakdownCuts, best.stats.cutCount];
-      if (cmpArr(a, b) < 0) best = f;
+      if (cmpArr(a, b) < 0) { best = f; bestRes = v; }
     }
+    Object.defineProperty(best, 'variant', { value: bestRes });
     return best;
   }
 
@@ -424,9 +502,10 @@
     const widths = new Set();
     const X = [...xs];
     X.forEach((a) => { widths.add(r(a)); X.forEach((b) => { widths.add(r(a + b + k)); X.forEach((c) => widths.add(r(a + b + c + 2 * k))); }); });
-    const W = [...widths].filter((v) => v <= lim + EPS).sort((a, b) => b - a).slice(0, 8);
+    const A = ctx.allow;
+    const W = [...widths].map((v) => (v + A <= lim + EPS ? v + A : v)).filter((v) => v <= lim + EPS).sort((a, b) => b - a).slice(0, 8);
     const H = new Set([r(ctx.tsMax)]);
-    ys.forEach((d) => { const n = Math.floor((ctx.tsMax + k) / (d + k)); if (n >= 1) H.add(r(n * (d + k) - k)); });
+    ys.forEach((d) => { const n = Math.floor((ctx.tsMax - A + k) / (d + k)); if (n >= 1) H.add(r(n * (d + k) - k + A)); });
     const Hs = [...H].filter((v) => v <= ctx.tsMax + EPS && v < ctx.uh).sort((a, b) => b - a).slice(0, 3);
     const out = [{ lazy: true }];
     W.forEach((cw) => Hs.forEach((ph) => out.push({ cw, ph })));
@@ -444,6 +523,7 @@
       bd: input.bdMax != null && input.bdMax > 0,
       bdMax: input.bdMax != null ? input.bdMax : Infinity,
       tsMax: input.tsMax > 0 ? input.tsMax : Infinity,
+      allow: input.allow > 0 ? input.allow : 0,
     };
     const items = [];
     input.parts.forEach((p, pi) => {
@@ -451,6 +531,9 @@
       const fitsR = p.rot && p.w <= ctx.uw + EPS && p.l <= ctx.uh + EPS;
       for (let i = 0; i < p.qty; i++) items.push({ pi, name: p.name, l: p.l, w: p.w, rot: p.rot, fitsEmpty: fitsN || fitsR });
     });
+    // smallest part size along the sheet's length (x) and width (y), turning parts where allowed
+    ctx.minX = Math.min(...input.parts.map((p) => (p.rot ? Math.min(p.l, p.w) : p.l)));
+    ctx.minY = Math.min(...input.parts.map((p) => (p.rot ? Math.min(p.l, p.w) : p.w)));
     const { fits, splits } = MODES[mode];
     // Keep the best few layouts, then re-rank them by real setup changes after sequencing.
     // (Max yield: among layouts that use the same material, fewest setups wins.)
@@ -473,12 +556,18 @@
     const sortKeys = Object.keys(SORTS);
     const patterns = breakdownPatterns(input.parts, ctx);
     const runP = (order, f, s, pat, aff) => { ctx.pattern = pat; ctx.affinity = aff; run(order, f, s, rng); ctx.pattern = null; ctx.affinity = false; };
-    for (const sk of sortKeys) {
-      const order = items.slice().sort(SORTS[sk]);
-      for (const f of fits) for (const s of splits) run(order, f, s, rng);
-      for (const pat of patterns) for (const f of fits.slice(0, 2)) for (const s of splits.slice(0, 2)) { runP(order, f, s, pat, true); runP(order, f, s, pat, false); }
-    }
+    // With a trim allowance, try both: trimming whole pieces first, and trimming strip by strip.
+    const trimModes = ctx.allow > 0 ? [null, 'all'] : [null];
     const budget = input.budgetMs || 350;
+    for (const tf of trimModes) {
+      ctx.trimFirst = tf;
+      for (const sk of sortKeys) {
+        if (tf && performance.now() - t0 > budget) break; // big jobs: the second pass only while time allows
+        const order = items.slice().sort(SORTS[sk]);
+        for (const f of fits) for (const s of splits) run(order, f, s, rng);
+        for (const pat of patterns) for (const f of fits.slice(0, 2)) for (const s of splits.slice(0, 2)) { runP(order, f, s, pat, true); runP(order, f, s, pat, false); }
+      }
+    }
     while (performance.now() - t0 < budget && items.length > 1) {
       const sk = sortKeys[Math.floor(rng() * sortKeys.length)];
       const noise = 0.05 + rng() * 0.4;
@@ -488,17 +577,25 @@
       }
       const f = fits[Math.floor(rng() * fits.length)];
       const s = mode === 'strip' ? 'strip' : rng() < 0.5 ? splits[Math.floor(rng() * splits.length)] : 'rand';
+      // trim style chosen per part type: whole piece first for some, strip by strip for others
+      ctx.trimFirst = ctx.allow > 0 ? new Set(input.parts.map((p, pi) => (rng() < 0.5 ? pi : -1))) : null;
       if (patterns.length && rng() < 0.6) runP(order, f, s, patterns[Math.floor(rng() * patterns.length)], rng() < 0.7);
       else run(order, f, s, rng);
     }
     const ms = performance.now() - t0;
+    // fewest parts left over, fewest sheets, then least work (track cuts + fence/stop settings)
+    const scoreOf = (cand, f) => [cand.score[0], f.stats.sheetCount, f.stats.breakdownCuts + f.stats.setups, f.stats.breakdownCuts, cand.mix || 0, f.stats.cutCount];
+    const ranked = pool.map((cand) => { const f = finishBest(cand, ctx, input, ms, tries); return { cand, f, sc: scoreOf(cand, f) }; })
+      .sort((a, b) => cmpArr(a.sc, b.sc));
+    // The best few get a more thorough search for the cut order (which panel batch to start with).
+    ctx.thorough = true;
     let best = null;
-    for (const cand of pool) {
-      const f = finishBest(cand, ctx, input, ms, tries);
-      // fewest parts left over, fewest sheets, then least work (track cuts + fence/stop settings)
-      const sc = [cand.score[0], f.stats.sheetCount, f.stats.breakdownCuts + f.stats.setups, f.stats.breakdownCuts, cand.mix || 0, f.stats.cutCount];
+    for (const r of ranked.slice(0, 4)) {
+      const f2 = finish(r.f.variant, ctx, input, ms, tries);
+      const f = f2.stats.setups <= r.f.stats.setups ? f2 : r.f, sc = scoreOf(r.cand, f);
       if (!best || cmpArr(sc, best.sc) < 0) best = { f, sc };
     }
+    ctx.thorough = false;
     return best.f;
   }
 
@@ -507,14 +604,14 @@
    * labelled before the next is picked up. Inside a panel, cuts are batched by fence / stop setting,
    * and the next panel is one that can start at the current setting where possible. A cut can only
    * be made once the piece it is made on exists. Without a track saw the whole job is one panel. */
-  function sequence(all) {
+  function sequence(all, thorough) {
     const children = all.map(() => []);
     all.forEach((c) => { if (c.dep >= 0) children[c.dep].push(c.id); });
     const keys = all.map(keyOf);
     const unitOf = (id) => all[id].unit;
     const cmp = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] - b[i]; return 0; };
 
-    function run(strategy) {
+    function run(strategy, firstUnit) {
       const avail = new Set(all.filter((c) => c.dep < 0).map((c) => c.id));
       const remaining = {};
       all.forEach((c, i) => { const rk = c.unit + '|' + keys[i]; remaining[rk] = (remaining[rk] || 0) + 1; });
@@ -538,7 +635,7 @@
           if (!inU.length) {
             const units = [...new Set(av.map(unitOf))];
             const startsHere = (u) => (av.some((i) => unitOf(i) === u && keys[i] === curKey) ? 1 : 0);
-            units.sort((a, b) => startsHere(b) - startsHere(a) || a - b);
+            units.sort((a, b) => (curUnit == null && firstUnit != null ? (b === firstUnit) - (a === firstUnit) : 0) || startsHere(b) - startsHere(a) || a - b);
             curUnit = units[0];
             inU = av.filter((i) => unitOf(i) === curUnit);
           }
@@ -567,8 +664,9 @@
       return { groups, changes };
     }
     let best = null;
-    for (const s of ['norevisit', 'closure', 'ripfirst']) {
-      const r = run(s);
+    const starts = !thorough ? [null] : [null].concat([...new Set(all.filter((c) => c.unit >= 0).map((c) => c.unit))].slice(0, 12));
+    for (const s of ['norevisit', 'closure', 'ripfirst']) for (const u of starts) {
+      const r = run(s, u);
       if (!best || r.changes < best.changes || (r.changes === best.changes && r.groups.length < best.groups.length)) best = r;
     }
     let n = 0;
@@ -601,14 +699,16 @@
       walk(s.root, -1, ctx.bd ? newUnit(s.root, idx) : -2);
 
       const partArea = parts.reduce((a, p) => a + p.pw * p.ph, 0);
-      return { index: idx + 1, parts, cuts, offcuts: s.free.slice(), partArea, panels: [] };
+      const out = { index: idx + 1, parts, cuts, offcuts: s.free.slice(), partArea, panels: [] };
+      Object.defineProperty(out, 'tree', { value: s.root }); // for tests
+      return out;
     });
     // Panels holding the same part types are worked as one batch (e.g. rip every "Side" panel into
     // strips, then crosscut all the Side strips): one kind of part in hand, nothing to sort.
     const batchOf = {};
     unitInfo.forEach((u, i) => { const sig = [...u.types].sort((a, b) => a - b).join(',') || 'e' + i; if (!(sig in batchOf)) batchOf[sig] = i; u.batch = batchOf[sig]; });
     all.forEach((c) => { c.panelUnit = c.unit; if (c.unit >= 0) c.unit = unitInfo[c.unit].batch; });
-    const seq = sequence(all);
+    const seq = sequence(all, ctx.thorough);
     // Letter the panels in the order they are cut, so the drawing and the cut steps match.
     if (ctx.bd) {
       let next = 0;
@@ -637,7 +737,7 @@
       unplaced: res.unplaced,
       sequence: seq.groups,
       mode: ctx.mode,
-      L: input.L, W: input.W, kerf: ctx.kerf, trim: ctx.trim, bdMax: ctx.bd ? ctx.bdMax : null, tsMax: ctx.bd ? ctx.tsMax : null,
+      L: input.L, W: input.W, kerf: ctx.kerf, trim: ctx.trim, bdMax: ctx.bd ? ctx.bdMax : null, tsMax: ctx.bd ? ctx.tsMax : null, allow: ctx.allow,
       stats: {
         sheetCount: sheets.length,
         partArea: totalPart,

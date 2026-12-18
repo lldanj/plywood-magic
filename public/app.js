@@ -76,7 +76,7 @@
   const newStock = () => ({ id: uid(), name: '', length: '96', width: '48', grain: true, mode: 'unlimited', count: 1 });
   const defaults = {
     stocks: [{ id: 's1', name: '3/4" plywood', length: '96', width: '48', grain: true, mode: 'unlimited', count: 1 }],
-    kerf: '1/8', trim: '0',
+    kerf: '1/8', trim: '0', allow: '1/4',
     parts: [
       { name: 'Side', length: '30', width: '15 1/2', qty: 2, rot: false, stock: 's1' },
       { name: 'Shelf', length: '28 1/2', width: '15', qty: 3, rot: false, stock: 's1' },
@@ -218,10 +218,12 @@
     $('jobName').oninput = (e) => { state.jobName = e.target.value; save(); };
     $('kerf').value = state.kerf;
     $('trim').value = state.trim;
+    $('allow').value = state.allow == null ? '1/4' : state.allow;
     $('showCuts').checked = state.view.showCuts;
     $('showCutList').checked = state.view.showCutList;
     $('kerf').oninput = (e) => { state.kerf = e.target.value; changed(); };
     $('trim').oninput = (e) => { state.trim = e.target.value; changed(); };
+    $('allow').oninput = (e) => { state.allow = e.target.value; changed(); };
     const bd = state.breakdown;
     $('bdOn').checked = bd.on;
     $('bdMax').value = bd.max;
@@ -244,6 +246,8 @@
     const kerf = parseLen(state.kerf), trim = parseLen(state.trim);
     if (!(kerf >= 0)) errs.push('Kerf isn\'t a valid measurement.');
     if (!(trim >= 0)) errs.push('Edge trim isn\'t a valid measurement.');
+    const allow = String(state.allow == null ? '1/4' : state.allow).trim() === '' ? 0 : parseLen(state.allow == null ? '1/4' : state.allow);
+    if (!(allow >= 0)) errs.push('Trim allowance isn\'t a valid measurement.');
     let bdMax = null, tsMax = null;
     if (state.breakdown.on) {
       const b = state.breakdown;
@@ -255,7 +259,7 @@
     const notes = [];
     const groups = state.stocks.map((s) => ({
       stock: s, label: stockLabel(s),
-      input: { L: parseLen(s.length), W: parseLen(s.width), kerf, trim, maxSheets: s.mode === 'limited' ? s.count : Infinity, parts: [] },
+      input: { L: parseLen(s.length), W: parseLen(s.width), kerf, trim, allow, maxSheets: s.mode === 'limited' ? s.count : Infinity, parts: [] },
     }));
     state.parts.forEach((p, i) => {
       const blank = !p.name && !String(p.length).trim() && !String(p.width).trim();
@@ -305,7 +309,7 @@
     renderResult();
     // Snapshot now: by the time the debounced log fires, `results` may have changed or been cleared.
     const snapshot = {
-      kerf: groups[0].input.kerf, trim: groups[0].input.trim, layout: state.layout,
+      kerf: groups[0].input.kerf, trim: groups[0].input.trim, allow: groups[0].input.allow, layout: state.layout,
       breakdown: state.breakdown.on ? (groups[0].input.bdMax || 'n/a') : null,
       stocks: groups.map((g, gi) => ({
         label: g.label, L: g.input.L, W: g.input.W, grain: g.stock.grain, mode: g.stock.mode, count: g.stock.count,
@@ -543,7 +547,7 @@
     const { kerf, trim } = results[0].res;
     const multiStock = results.length > 1;
     let h = `<header class="rep-head"><h1>${esc(title)}</h1>
-      <div class="hint">${date} · Blade kerf ${fmt(kerf)} · Edge trim ${trim > 0 ? fmt(trim) + ' each side' : 'none (factory edges kept)'}
+      <div class="hint">${date} · Blade kerf ${fmt(kerf)} · Edge trim ${trim > 0 ? fmt(trim) + ' each side' : 'none (factory edges kept)'} · Trim allowance ${results[0].res.allow > 0 ? fmt(results[0].res.allow) : 'none (exact fit)'}
         · ${state.layout === 'strip' ? 'Strip cutting' : 'Max yield'}${results[0].res.bdMax ? ` · Track saw cuts up to ${isFinite(results[0].res.bdMax) ? fmt(results[0].res.bdMax) : 'any length'}${results[0].res.tsMax && isFinite(results[0].res.tsMax) ? ` · Table saw takes pieces up to ${fmt(results[0].res.tsMax)} wide` : ''}` : ''}</div></header>`;
 
     const missing = results.reduce((a, r) => a + r.res.unplaced.length, 0);
@@ -646,7 +650,7 @@
   function contextSummary() {
     const lines = [`- App version: ${APP_VERSION}`];
     lines.push(`- Layout: ${state.layout === 'strip' ? 'strip cutting' : 'max yield'}; breakdown: ${state.breakdown.on ? (state.breakdown.max === 'custom' ? state.breakdown.custom : state.breakdown.max + '"') : 'off'}`);
-    lines.push(`- Kerf ${state.kerf}, edge trim ${state.trim}`);
+    lines.push(`- Kerf ${state.kerf}, edge trim ${state.trim}, trim allowance ${state.allow}`);
     state.stocks.forEach((st) => lines.push(`- Sheet type "${stockLabel(st)}": ${st.length} × ${st.width}, ${st.grain ? 'grain' : 'no grain'}, ${st.mode === 'limited' ? 'limit ' + st.count : 'as many as needed'}`));
     const parts = state.parts.filter((p) => p.name || p.length);
     lines.push(`- Parts (${parts.length}): ` + parts.slice(0, 40).map((p) => `${p.name || '?'} ${p.length} × ${p.width} ×${p.qty}${p.rot ? ' r' : ''}${multi() ? ' [' + stockLabel(stockById(p.stock)) + ']' : ''}`).join('; ') + (parts.length > 40 ? '; …' : ''));
@@ -884,7 +888,7 @@
 
   /* ---------- saved jobs ---------- */
   const JOBS_KEY = 'plywood.jobs.v1';
-  const JOB_FIELDS = ['jobName', 'stocks', 'kerf', 'trim', 'parts', 'breakdown', 'layout'];
+  const JOB_FIELDS = ['jobName', 'stocks', 'kerf', 'trim', 'allow', 'parts', 'breakdown', 'layout'];
   const loadJobs = () => { try { return JSON.parse(localStorage.getItem(JOBS_KEY) || '{}'); } catch (e) { return {}; } };
   const storeJobs = (jobs) => localStorage.setItem(JOBS_KEY, JSON.stringify(jobs));
   const snapshot = () => JSON.parse(JSON.stringify(Object.fromEntries(JOB_FIELDS.map((k) => [k, state[k]]))));
