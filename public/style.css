@@ -247,3 +247,11 @@ label.job { display: flex; align-items: center; gap: 10px; white-space: nowrap; 
 label.job input { margin-top: 0; }
 @media print { .sheet-svg { max-height: none !important; } }
 .bd-opts #tsMax { width: 64px; display: inline-block; }
+.panel-badge { fill: #2b2620; opacity: .85; }
+.panel-letter { fill: #fff; text-anchor: middle; font-weight: 700; }
+.sequence .panel-head { margin: 14px 0 0; padding-top: 8px; border-top: 1px dashed var(--line); font-size: 14px; }
+.jobs-row { display: flex; gap: 6px; margin: -2px 0 2px; }
+.jobs-row select { flex: 1; min-width: 0; font: inherit; border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; background: #fffdfa; }
+.jobs-row button { padding: 3px 10px; }
+.jobs-links { margin: 2px 0 6px; }
+.jobs-links #jobStatus { color: var(--accent); }

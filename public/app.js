@@ -401,10 +401,10 @@
     const bdOn = results.some((r) => r.res.bdMax);
     const line = (t) => `${t.sheets} sheet${t.sheets === 1 ? '' : 's'}${bdOn ? ` · ${t.track} track cut${t.track === 1 ? '' : 's'}` : ''} · ${t.setups} setup${t.setups === 1 ? '' : 's'} · ${t.cuts} cuts${t.unplaced ? ` · <span class="bad">${t.unplaced} don't fit</span>` : ''}`;
     // Best: fits more, then fewer sheets, then fewer track-saw cuts, then fewer setups
-    const rank = (t) => [t.unplaced, t.sheets, t.track, t.setups];
+    const rank = (t) => [t.unplaced, t.sheets, t.track + t.setups, t.track];
     const d = rank(Y).map((v, i) => v - rank(S)[i]).find((v) => v !== 0) || 0;
     const yieldBetter = d < 0;
-    const why = (a, b) => (a.unplaced !== b.unplaced || a.sheets !== b.sheets ? 'saves material' : a.track !== b.track ? 'fewer track cuts' : 'recommended');
+    const why = (a, b) => (a.unplaced !== b.unplaced || a.sheets !== b.sheets ? 'saves material' : a.track + a.setups !== b.track + b.setups ? 'less work' : a.track !== b.track ? 'fewer track cuts' : 'recommended');
     const tagS = !yieldBetter ? ` <span class="tag rec">${why(S, Y)}</span>` : '';
     const tagY = yieldBetter ? ` <span class="tag rec">${why(Y, S)}</span>` : '';
     return `<div class="layouts">
@@ -419,7 +419,7 @@
     const verb = c.o === 'H' ? 'Rip' : 'Crosscut';
     const edge = c.o === 'H' ? 'top' : 'left';
     const what = c.pieceW >= 0 ? `the ${fmtDim(c.pieceW, c.pieceH)} piece` : 'the piece';
-    return `${multiSheet ? `<span class="sh">Sheet ${c.sheet}</span> ` : ''}<b>${verb}</b> ${what} at <b>${fmt(c.off)}</b> from its ${edge} edge`;
+    return `${multiSheet ? `<span class="sh">Sheet ${c.sheet}</span> ` : ''}${c.panel ? `<span class="sh">${c.panel}</span> ` : ''}<b>${verb}</b> ${what} at <b>${fmt(c.off)}</b> from its ${edge} edge`;
   }
 
   function renderSequence(res) {
@@ -431,11 +431,30 @@
     det.innerHTML = `<summary>Cut order: ${st.cutCount} cuts, ${st.setups} saw setup${st.setups === 1 ? '' : 's'}${st.breakdownCuts ? `, ${st.breakdownCuts} track-saw cut${st.breakdownCuts === 1 ? '' : 's'}` : ''}</summary>`;
     const body = document.createElement('div');
     let html = res.trim > 0 ? `<p class="pre">First trim ${fmt(res.trim)} off every edge of each sheet.</p>` : '';
-    let setupNo = 0;
-    res.sequence.forEach((g) => {
+    let setupNo = 0, prevKey = null, prevUnit = null;
+    const names = {};
+    res.sheets.forEach((sh) => sh.parts.forEach((p) => { names[p.pi] = names[p.pi] || { name: p.name, n: 0 }; }));
+    res.sheets.forEach((sh) => sh.parts.forEach((p) => names[p.pi].n++));
+    const seq = res.sequence;
+    seq.forEach((g, gi) => {
       let title;
-      if (g.type === 'breakdown') title = `Track / circular saw${res.tsMax && isFinite(res.tsMax) ? `: pieces wider than ${fmt(res.tsMax)}` : ''}`;
-      else title = `Setup ${++setupNo}: ` + (g.type === 'rip' ? `rip fence at ${fmt(g.value)}` : `crosscut stop at ${fmt(g.value)}`);
+      if (g.type === 'breakdown') {
+        title = `Track / circular saw${res.tsMax && isFinite(res.tsMax) ? `: pieces wider than ${fmt(res.tsMax)}` : ''}`;
+        prevUnit = null;
+      } else {
+        if (g.panels && g.unit !== prevUnit) {
+          // one heading per batch of panels: every panel in the batch holds the same kind of parts
+          const letters = [];
+          for (let j = gi; j < seq.length && seq[j].unit === g.unit; j++) (seq[j].panels || []).forEach((l) => { if (!letters.includes(l)) letters.push(l); });
+          const what = (g.parts || []).map((pi) => names[pi] && names[pi].name).filter(Boolean).join(' + ');
+          html += `<h4 class="panel-head">Panel${letters.length > 1 ? 's' : ''} ${letters.join(', ')}${what ? ` <span class="hint">${esc(what)}</span>` : ''}</h4>`;
+        }
+        prevUnit = g.unit;
+        const key = g.type + g.value;
+        const what = g.type === 'rip' ? `rip fence at ${fmt(g.value)}` : `crosscut stop at ${fmt(g.value)}`;
+        title = key === prevKey ? `Same setting: ${what}` : `Setup ${++setupNo}: ${what}`;
+        prevKey = key;
+      }
       html += `<div class="setup ${g.type}"><h4>${title} <span class="hint">${g.cuts.length} cut${g.cuts.length === 1 ? '' : 's'}</span></h4><ol class="cutlist">` +
         g.cuts.map((c) => `<li value="${c.n}">${cutText(c, multiSheet)}</li>`).join('') + '</ol></div>';
     });
@@ -502,6 +521,12 @@
         el('text', { x: bx, y: by + 0.45, 'font-size': 1.25, class: 'cut-num' }, c.n);
       });
     }
+    (s.panels || []).forEach((pn) => {
+      const r = Math.min(1.5, pn.w / 6, pn.h / 6);
+      if (r < 0.6) return;
+      el('circle', { cx: pn.x + r + 0.4, cy: pn.y + pn.h - r - 0.4, r, class: 'panel-badge' });
+      el('text', { x: pn.x + r + 0.4, y: pn.y + pn.h - r - 0.4 + r * 0.42, 'font-size': r * 1.2, class: 'panel-letter' }, pn.letter);
+    });
     wrap.appendChild(svg);
 
     return wrap;
@@ -856,6 +881,118 @@
     }
     checkForUpdate(false);
   }
+
+  /* ---------- saved jobs ---------- */
+  const JOBS_KEY = 'plywood.jobs.v1';
+  const JOB_FIELDS = ['jobName', 'stocks', 'kerf', 'trim', 'parts', 'breakdown', 'layout'];
+  const loadJobs = () => { try { return JSON.parse(localStorage.getItem(JOBS_KEY) || '{}'); } catch (e) { return {}; } };
+  const storeJobs = (jobs) => localStorage.setItem(JOBS_KEY, JSON.stringify(jobs));
+  const snapshot = () => JSON.parse(JSON.stringify(Object.fromEntries(JOB_FIELDS.map((k) => [k, state[k]]))));
+  const hasParts = () => state.parts.some((p) => p.name || String(p.length).trim() || String(p.width).trim());
+  let jobStatusTimer = null;
+  function jobStatus(msg) {
+    $('jobStatus').textContent = msg ? msg + ' ' : '';
+    clearTimeout(jobStatusTimer);
+    if (msg) jobStatusTimer = setTimeout(() => ($('jobStatus').textContent = ''), 6000);
+  }
+  function refreshJobList() {
+    const jobs = loadJobs();
+    const cur = (state.jobName || '').trim();
+    const names = Object.keys(jobs).sort((a, b) => (jobs[b].savedAt || '').localeCompare(jobs[a].savedAt || ''));
+    $('jobSelect').innerHTML = '<option value="">Saved jobs…</option>' + names.map((n) =>
+      `<option value="${esc(n)}" ${n === cur ? 'selected' : ''}>${esc(n)} · ${new Date(jobs[n].savedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</option>`).join('');
+  }
+  function saveJob(quiet) {
+    let name = (state.jobName || '').trim();
+    if (!name) {
+      if (quiet && !hasParts()) return null;
+      if (!quiet) { jobStatus('Give the job a name first.'); $('jobName').focus(); return null; }
+      name = 'Untitled ' + new Date().toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+      state.jobName = name; $('jobName').value = name;
+    }
+    const jobs = loadJobs();
+    jobs[name] = { savedAt: new Date().toISOString(), job: snapshot() };
+    storeJobs(jobs);
+    save();
+    refreshJobList();
+    if (!quiet) { jobStatus(`Saved "${name}".`); logEvent('job_save', { parts: state.parts.length }); }
+    return name;
+  }
+  function applyJob(job) {
+    JOB_FIELDS.forEach((k) => { if (job[k] !== undefined) state[k] = JSON.parse(JSON.stringify(job[k])); });
+    if (!state.stocks || !state.stocks.length) state.stocks = JSON.parse(JSON.stringify(defaults.stocks));
+    if (!Array.isArray(state.parts)) state.parts = [];
+    state.parts.forEach((p) => { if (!state.stocks.some((s) => s.id === p.stock)) p.stock = state.stocks[0].id; });
+    state.breakdown = Object.assign({}, defaults.breakdown, state.breakdown || {});
+    bindSettings();
+    renderStocks();
+    renderParts();
+    changed();
+    refreshJobList();
+  }
+  function openJob(name) {
+    const jobs = loadJobs();
+    if (!jobs[name]) return;
+    if ((state.jobName || '').trim() !== name) saveJob(true); // keep what was on screen
+    applyJob(jobs[name].job);
+    jobStatus(`Opened "${name}".`);
+    logEvent('job_open', { parts: state.parts.length });
+  }
+  function newJob() {
+    const kept = saveJob(true);
+    state.jobName = '';
+    state.parts = [{ name: '', length: '', width: '', qty: 1, rot: false, stock: state.stocks[0].id }];
+    applyJob({});
+    jobStatus(kept ? `Saved "${kept}". New job started.` : 'New job started.');
+    logEvent('job_new', {});
+  }
+  let deleteArmed = null;
+  function deleteJob() {
+    const name = (state.jobName || '').trim();
+    const jobs = loadJobs();
+    if (!name || !jobs[name]) { jobStatus('This job isn\'t in the saved list.'); return; }
+    if (deleteArmed !== name) { deleteArmed = name; jobStatus(`Click Delete again to remove "${name}" from the saved list.`); setTimeout(() => (deleteArmed = null), 6000); return; }
+    delete jobs[name];
+    storeJobs(jobs);
+    deleteArmed = null;
+    refreshJobList();
+    jobStatus(`Removed "${name}" from the saved list. It's still on screen until you start a new job.`);
+    logEvent('job_delete', {});
+  }
+  function exportJob() {
+    const name = (state.jobName || '').trim() || 'plywood-job';
+    const blob = new Blob([JSON.stringify({ app: 'plywood-magic', version: APP_VERSION, job: snapshot() }, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') + '.plywood.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    logEvent('job_export', {});
+  }
+  function importJob(file) {
+    const r = new FileReader();
+    r.onload = () => {
+      try {
+        const data = JSON.parse(r.result);
+        const job = data.job || data;
+        if (!Array.isArray(job.parts)) throw new Error('no parts');
+        saveJob(true);
+        applyJob(job);
+        saveJob(true);
+        jobStatus(`Imported "${state.jobName || file.name}".`);
+        logEvent('job_import', { parts: state.parts.length });
+      } catch (e) { console.warn('Job import failed:', e); jobStatus("That file isn't a Plywood Magic job."); }
+    };
+    r.readAsText(file);
+  }
+  $('jobSave').onclick = () => saveJob(false);
+  $('jobNew').onclick = newJob;
+  $('jobSelect').onchange = (e) => { if (e.target.value) openJob(e.target.value); };
+  $('jobDelete').onclick = (e) => { e.preventDefault(); deleteJob(); };
+  $('jobExport').onclick = (e) => { e.preventDefault(); exportJob(); };
+  $('jobImport').onclick = (e) => { e.preventDefault(); $('jobFile').value = ''; $('jobFile').click(); };
+  $('jobFile').onchange = (e) => { if (e.target.files[0]) importJob(e.target.files[0]); };
+  refreshJobList();
 
   $('addStock').onclick = addStock;
   bindSettings();

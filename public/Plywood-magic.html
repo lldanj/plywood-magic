@@ -25,7 +25,19 @@
 
 <main class="layout">
   <section class="panel inputs">
-    <label class="job" title="Optional. Becomes the title of the cut list.">Job name<input id="jobName" placeholder="optional, e.g. Garage drawers"></label>
+    <label class="job" title="Becomes the title of the cut list, and the name the job is saved under.">Job name<input id="jobName" placeholder="e.g. Garage drawers"></label>
+    <div class="jobs-row">
+      <select id="jobSelect" title="Open a saved job"><option value="">Saved jobs…</option></select>
+      <button id="jobSave" class="ghost" title="Save this job under its name">Save</button>
+      <button id="jobNew" class="ghost" title="Start a new job (this one is saved first)">New</button>
+    </div>
+    <div class="jobs-links hint">
+      <span id="jobStatus"></span>
+      <a href="#" id="jobExport" title="Download this job as a file">Export</a> ·
+      <a href="#" id="jobImport" title="Open a job file">Import</a> ·
+      <a href="#" id="jobDelete" title="Delete this job from the saved list">Delete</a>
+      <input type="file" id="jobFile" accept=".json,application/json" hidden>
+    </div>
 
     <h2>Saw</h2>
     <div class="grid2">
