@@ -6,7 +6,8 @@
  *   'strip' - rip strips first, put same-width parts on shared strips, then crosscut (fewer saw setups)
  *   'yield' - any guillotine layout that packs tightest
  * Breakdown (optional): the first cuts on a full sheet are made with a track/circular saw whose
- * longest cut is bdMax. Those cuts never exceed bdMax; everything after that is table-saw work.
+ * longest cut is bdMax. Those cuts never exceed bdMax. Once a piece is no longer than half the sheet's
+ * long side, it goes to the table saw.
  * After packing, cuts are sequenced to minimise saw setup changes (fence / stop-block settings).
  */
 (function (global) {
@@ -77,6 +78,9 @@
     const { x, y, w, h } = fr;
     const part = { name: item.name, pi: item.pi, l: item.l, w: item.w, x, y, pw, ph, rotated };
     const addFree = (n) => { if (n.w > EPS && n.h > EPS) sheet.free.push(n); };
+    /* A leftover stays on the breakdown saw only while it is too big to handle on the table saw:
+     * once neither side is longer than half the sheet's long side (48" on a 4x8), it goes to the table saw. */
+    const restKind = (parentKind, rw, rh) => (parentKind === 'sheet' && Math.max(rw, rh) > ctx.tsReady + EPS ? 'sheet' : '');
     const mark = (node) => {
       const len = node.cut.o === 'H' ? node.cut.b - node.cut.a : node.cut.b - node.cut.a;
       node.cut.len = len;
@@ -98,7 +102,7 @@
         const pn = mk(x, y, pw, ph); pn.part = part;
         top.children = [pn];
         const rw = w - pw - k;
-        if (rw > EPS) { const r = mk(x + pw + k, y, rw, ph, top.kind); top.children.push(r); addFree(r); }
+        if (rw > EPS) { const r = mk(x + pw + k, y, rw, ph, restKind(top.kind, rw, ph)); top.children.push(r); addFree(r); }
       } else top.part = part;
     } else {
       let left = fr;
@@ -108,7 +112,7 @@
         left = mk(x, y, pw, h);
         fr.children = [left];
         const rw = w - pw - k;
-        if (rw > EPS) { const r = mk(x + pw + k, y, rw, h, fr.kind); fr.children.push(r); addFree(r); }
+        if (rw > EPS) { const r = mk(x + pw + k, y, rw, h, restKind(fr.kind, rw, h)); fr.children.push(r); addFree(r); }
       }
       if (h - ph > EPS) {
         left.cut = { o: 'H', pos: y + ph, a: x, b: x + pw, pieceW: pw, pieceH: h, off: ph };
@@ -186,6 +190,80 @@
     return false;
   }
 
+
+  /* ---------- stack reordering ----------
+   * A run of parallel cuts that peels pieces off one piece (e.g. 4", 4", 3 1/4" strips off a column)
+   * can be made in any order: you just take the pieces off in a different order. Reordering the
+   * pieces the same way in every stack lets one fence setting finish more cuts, so fewer setups. */
+  function cloneRes(res) {
+    const map = new Map();
+    const cl = (n) => {
+      const c = Object.assign({}, n, { part: n.part ? Object.assign({}, n.part) : null, cut: n.cut ? Object.assign({}, n.cut) : null });
+      c.children = n.children ? n.children.map(cl) : null;
+      map.set(n, c);
+      return c;
+    };
+    const sheets = res.sheets.map((s) => { const root = cl(s.root); return { root, free: s.free.map((f) => map.get(f) || f) }; });
+    return Object.assign({}, res, { sheets });
+  }
+  function shift(n, dx, dy) {
+    if (!dx && !dy) return;
+    n.x += dx; n.y += dy;
+    if (n.part) { n.part.x += dx; n.part.y += dy; }
+    if (n.cut) {
+      if (n.cut.o === 'H') { n.cut.pos += dy; n.cut.a += dx; n.cut.b += dx; }
+      else { n.cut.pos += dx; n.cut.a += dy; n.cut.b += dy; }
+    }
+    (n.children || []).forEach((c) => shift(c, dx, dy));
+  }
+  // order: { H: 'asc'|'desc'|null, V: same } — how to sort the pieces in rip (H) and crosscut (V) stacks
+  function reorderStacks(res, ctx, order) {
+    const k = ctx.kerf;
+    const visit = (n) => {
+      if (!n || !n.cut) { (n && n.children || []).forEach(visit); return; }
+      const o = n.cut.o;
+      const chain = [];
+      let cur = n;
+      while (cur && cur.cut && cur.cut.o === o && !cur.cut.bd && cur.children && cur.children.length) {
+        chain.push(cur);
+        cur = cur.children.length > 1 ? cur.children[1] : null;
+      }
+      const tail = chain.length ? (chain[chain.length - 1].children[1] || null) : null;
+      if (chain.length >= 2 && order[o]) {
+        const pieces = chain.map((c) => ({ node: c.children[0], off: c.cut.off }));
+        const dirn = order[o] === 'asc' ? 1 : -1;
+        pieces.sort((a, b) => dirn * (a.off - b.off));
+        const H = o === 'H';
+        let p = H ? n.y : n.x;
+        let rest = H ? n.h : n.w;
+        chain.forEach((c, i) => {
+          const pc = pieces[i];
+          if (H) { c.y = p; c.h = rest; } else { c.x = p; c.w = rest; }
+          shift(pc.node, H ? 0 : p - pc.node.x, H ? p - pc.node.y : 0);
+          Object.assign(c.cut, H
+            ? { pos: p + pc.off, pieceH: rest, off: pc.off }
+            : { pos: p + pc.off, pieceW: rest, off: pc.off });
+          c.children[0] = pc.node;
+          p += pc.off + k; rest -= pc.off + k;
+        });
+        if (tail) shift(tail, H ? 0 : p - tail.x, H ? p - tail.y : 0);
+      }
+      chain.forEach((c) => visit(c.children[0]));
+      if (chain.length) visit(tail); else (n.children || []).forEach(visit);
+    };
+    res.sheets.forEach((s) => visit(s.root));
+    return res;
+  }
+  function finishBest(res, ctx, input, ms, tries) {
+    let best = finish(res, ctx, input, ms, tries);
+    for (const H of ['desc', 'asc', null]) for (const V of ['desc', 'asc', null]) {
+      if (!H && !V) continue;
+      const f = finish(reorderStacks(cloneRes(res), ctx, { H, V }), ctx, input, ms, tries);
+      if (f.stats.setups < best.stats.setups || (f.stats.setups === best.stats.setups && f.sequence.length < best.sequence.length)) best = f;
+    }
+    return best;
+  }
+
   /* input: {L, W, kerf, trim, maxSheets, parts:[{name,l,w,qty,rot}], mode, bdMax (number|Infinity|null), budgetMs} */
   function optimize(input) {
     const t0 = performance.now();
@@ -196,6 +274,7 @@
       maxSheets: input.maxSheets || Infinity,
       bd: input.bdMax != null && input.bdMax > 0,
       bdMax: input.bdMax != null ? input.bdMax : Infinity,
+      tsReady: Math.max(input.L, input.W) / 2,
     };
     const items = [];
     input.parts.forEach((p, pi) => {
@@ -204,8 +283,9 @@
       for (let i = 0; i < p.qty; i++) items.push({ pi, name: p.name, l: p.l, w: p.w, rot: p.rot, fitsEmpty: fitsN || fitsR });
     });
     const { fits, splits } = MODES[mode];
-    // Keep the best few layouts; strip mode re-ranks them by real setup changes after sequencing.
-    const POOL = mode === 'strip' ? 24 : 1;
+    // Keep the best few layouts, then re-rank them by real setup changes after sequencing.
+    // (Max yield: among layouts that use the same material, fewest setups wins.)
+    const POOL = 24;
     let pool = [], tries = 0;
     const seen = new Set();
     const run = (order, fit, split, rng) => {
@@ -241,10 +321,9 @@
     const ms = performance.now() - t0;
     let best = null;
     for (const cand of pool) {
-      const f = finish(cand, ctx, input, ms, tries);
+      const f = finishBest(cand, ctx, input, ms, tries);
       const sc = [cand.score[0], f.stats.sheetCount, f.stats.setups, f.stats.cutCount];
       if (!best || cmpArr(sc, best.sc) < 0) best = { f, sc };
-      if (mode !== 'strip') break;
     }
     return best.f;
   }
