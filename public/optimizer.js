@@ -472,7 +472,10 @@
           groups.push({ key: cur, ids: [] });
           cands = [...avail].filter((id) => keys[id] === cur);
         }
-        const id = Math.min(...cands);
+        // Track saw: make the longest cuts first (e.g. all full-width crosscuts), then the shorter ones.
+        const id = cur === 'B'
+          ? cands.reduce((b, c) => (all[c].len > all[b].len + EPS || (Math.abs(all[c].len - all[b].len) <= EPS && c < b) ? c : b))
+          : Math.min(...cands);
         avail.delete(id);
         children[id].forEach((ch) => avail.add(ch));
         remaining[keys[id]]--;
